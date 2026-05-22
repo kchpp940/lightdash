@@ -6,7 +6,9 @@ import {
     ApiExecuteAsyncDashboardSqlChartQueryResults,
     ApiExecuteAsyncSqlQueryResults,
     ApiPreAggregateStatsResults,
+    AppliedDashboardFiltersResult,
     applyDashboardFiltersForTile,
+    applyDashboardFiltersToMetricQuery,
     assertIsAccountWithOrg,
     assertUnreachable,
     CalculateSubtotalsFromQuery,
@@ -36,9 +38,7 @@ import {
     formatRawValue,
     formatRow,
     getAccountUserTimezone,
-    getAvailableFilterFieldIds,
     getColumnTimezone,
-    getDashboardFilterRulesForTables,
     getDashboardFilterRulesForTileAndReferences,
     getDimensions,
     getDimensionsWithValidParameters,
@@ -3687,30 +3687,27 @@ export class AsyncQueryService extends ProjectService {
         });
         const getExploreMs = Date.now() - metricQueryStart;
 
-        // Dashboard filters (e.g. from a data-app tile) are merged once the
-        // explore is known so we can drop filters that target fields outside
-        // it — silent drop is intentional, see ExecuteAsyncMetricQueryRequestParams.
         let metricQuery: MetricQuery = inputMetricQuery;
         if (dashboardFilters) {
-            const availableFieldIds = getAvailableFilterFieldIds(explore);
-            metricQuery = addDashboardFiltersToMetricQuery(
-                inputMetricQuery,
-                {
-                    dimensions: getDashboardFilterRulesForTables(
-                        availableFieldIds,
-                        dashboardFilters.dimensions,
-                    ),
-                    metrics: getDashboardFilterRulesForTables(
-                        availableFieldIds,
-                        dashboardFilters.metrics,
-                    ),
-                    tableCalculations: getDashboardFilterRulesForTables(
-                        availableFieldIds,
-                        dashboardFilters.tableCalculations,
-                    ),
-                },
-                explore,
-            );
+            const result: AppliedDashboardFiltersResult =
+                applyDashboardFiltersToMetricQuery({
+                    metricQuery: inputMetricQuery,
+                    dashboardFilters,
+                    explore,
+                });
+            metricQuery = result.metricQuery;
+
+            if (result.rejectedFilters.length > 0) {
+                this.logger.debug(
+                    `Dashboard filters rejected for query: ${JSON.stringify(
+                        result.rejectedFilters.map((r) => ({
+                            filterId: r.filter.id,
+                            reason: r.reason,
+                            details: r.details,
+                        })),
+                    )}`,
+                );
+            }
         }
 
         const whCredStart = Date.now();
@@ -4344,13 +4341,28 @@ export class AsyncQueryService extends ProjectService {
             account.isRegisteredUser() ? account.user.id : null,
         );
 
-        const { metricQuery: metricQueryWithFilters, appliedDashboardFilters } =
-            applyDashboardFiltersForTile({
-                tileUuid,
-                metricQuery: savedChart.metricQuery,
-                dashboardFilters,
-                explore,
-            });
+        const {
+            metricQuery: metricQueryWithFilters,
+            appliedFilters: appliedDashboardFilters,
+            rejectedFilters,
+        }: AppliedDashboardFiltersResult = applyDashboardFiltersForTile({
+            tileUuid,
+            metricQuery: savedChart.metricQuery,
+            dashboardFilters,
+            explore,
+        });
+
+        if (rejectedFilters.length > 0) {
+            this.logger.debug(
+                `Dashboard filters rejected for chart ${chartUuid}: ${JSON.stringify(
+                    rejectedFilters.map((r) => ({
+                        filterId: r.filter.id,
+                        reason: r.reason,
+                        details: r.details,
+                    })),
+                )}`,
+            );
+        }
 
         const metricQueryWithDashboardOverrides: MetricQuery = {
             ...metricQueryWithFilters,
@@ -6066,31 +6078,29 @@ export class AsyncQueryService extends ProjectService {
             savedChart.tableName,
             organizationUuid,
         );
-        const availableFieldIds = getAvailableFilterFieldIds(explore);
 
-        const appliedDashboardFilters = dashboardFilters
-            ? {
-                  dimensions: getDashboardFilterRulesForTables(
-                      availableFieldIds,
-                      dashboardFilters.dimensions,
-                  ),
-                  metrics: getDashboardFilterRulesForTables(
-                      availableFieldIds,
-                      dashboardFilters.metrics,
-                  ),
-                  tableCalculations: getDashboardFilterRulesForTables(
-                      availableFieldIds,
-                      dashboardFilters.tableCalculations,
-                  ),
-              }
-            : undefined;
+        let metricQuery: MetricQuery = savedChart.metricQuery;
+        if (dashboardFilters) {
+            const result: AppliedDashboardFiltersResult =
+                applyDashboardFiltersToMetricQuery({
+                    metricQuery: savedChart.metricQuery,
+                    dashboardFilters,
+                    explore,
+                });
+            metricQuery = result.metricQuery;
 
-        const metricQuery: MetricQuery = appliedDashboardFilters
-            ? addDashboardFiltersToMetricQuery(
-                  savedChart.metricQuery,
-                  appliedDashboardFilters,
-              )
-            : savedChart.metricQuery;
+            if (result.rejectedFilters.length > 0) {
+                this.logger.debug(
+                    `Dashboard filters rejected for total calculation (chart ${chartUuid}): ${JSON.stringify(
+                        result.rejectedFilters.map((r) => ({
+                            filterId: r.filter.id,
+                            reason: r.reason,
+                            details: r.details,
+                        })),
+                    )}`,
+                );
+            }
+        }
 
         const spaceCtx =
             await this.spacePermissionService.getSpaceAccessContext(

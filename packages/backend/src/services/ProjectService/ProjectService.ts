@@ -1,7 +1,6 @@
 import { subject } from '@casl/ability';
 import {
     Account,
-    addDashboardFiltersToMetricQuery,
     AlreadyExistsError,
     AndFilterGroup,
     AnonymousAccount,
@@ -12,6 +11,8 @@ import {
     ApiFormulaValidationResults,
     ApiQueryResults,
     ApiSqlQueryResults,
+    AppliedDashboardFiltersResult,
+    applyDashboardFiltersToMetricQuery,
     assertEmbeddedAuth,
     assertIsAccountWithOrg,
     assertUnreachable,
@@ -65,10 +66,8 @@ import {
     formatRows,
     getAccountUserTimezone,
     getAllDimensionsMap,
-    getAvailableFilterFieldIds,
     getAvailableParametersFromTables,
     getColumnTimezone,
-    getDashboardFilterRulesForTables,
     getDimensions,
     getErrorMessage,
     getFields,
@@ -4017,28 +4016,27 @@ export class ProjectService extends BaseService {
             account.user.id,
         );
 
-        const availableFieldIds = getAvailableFilterFieldIds(explore);
-        const appliedDashboardFilters = {
-            dimensions: getDashboardFilterRulesForTables(
-                availableFieldIds,
-                dashboardFilters.dimensions,
-            ),
-            metrics: getDashboardFilterRulesForTables(
-                availableFieldIds,
-                dashboardFilters.metrics,
-            ),
-            tableCalculations: getDashboardFilterRulesForTables(
-                availableFieldIds,
-                dashboardFilters.tableCalculations,
-            ),
-        };
+        const result: AppliedDashboardFiltersResult =
+            applyDashboardFiltersToMetricQuery({
+                metricQuery: savedChart.metricQuery,
+                dashboardFilters,
+                explore,
+            });
+
+        if (result.rejectedFilters.length > 0) {
+            this.logger.debug(
+                `Dashboard filters rejected for chart ${chartUuid}: ${JSON.stringify(
+                    result.rejectedFilters.map((r) => ({
+                        filterId: r.filter.id,
+                        reason: r.reason,
+                        details: r.details,
+                    })),
+                )}`,
+            );
+        }
 
         const metricQueryWithDashboardOverrides: MetricQuery = {
-            ...addDashboardFiltersToMetricQuery(
-                savedChart.metricQuery,
-                appliedDashboardFilters,
-                explore,
-            ),
+            ...result.metricQuery,
             sorts:
                 dashboardSorts && dashboardSorts.length > 0
                     ? dashboardSorts

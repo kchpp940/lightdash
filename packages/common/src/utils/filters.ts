@@ -1310,13 +1310,17 @@ export const addDashboardFiltersToMetricQuery = (
 };
 
 // Mirrors the UI's getAvailableFiltersForSavedQueries. Matching on field-id (not tableName) is the source of truth — see getDashboardFilterRulesForTables below for why.
-export const getAvailableFilterFieldIds = (explore: Explore): string[] => [
+export const getAvailableFilterFieldIds = (
+    explore: Explore,
+    metricQuery?: MetricQuery,
+): string[] => [
     ...Object.entries(getDimensionMapFromTables(explore.tables))
         .filter(([, field]) => isFilterableDimension(field) && !field.hidden)
         .map(([fieldId]) => fieldId),
     ...Object.entries(getMetricsMapFromTables(explore.tables))
         .filter(([, field]) => !field.hidden)
         .map(([fieldId]) => fieldId),
+    ...(metricQuery?.customDimensions?.map((d) => d.id) ?? []),
 ];
 
 export const applyDashboardFiltersForTile = ({
@@ -1329,22 +1333,157 @@ export const applyDashboardFiltersForTile = ({
     metricQuery: MetricQuery;
     dashboardFilters: DashboardFilters;
     explore: Explore;
-}): {
-    metricQuery: MetricQuery;
-    appliedDashboardFilters: DashboardFilters;
-} => {
-    const appliedDashboardFilters = getDashboardFiltersForTileAndTables(
-        tileUuid,
-        getAvailableFilterFieldIds(explore),
+}): AppliedDashboardFiltersResult =>
+    applyDashboardFiltersToMetricQuery({
+        metricQuery,
         dashboardFilters,
-    );
+        explore,
+        tileUuid,
+    });
+
+/**
+ * Reasons why a dashboard filter was rejected/not applied
+ */
+export enum DashboardFilterRejectionReason {
+    FIELD_NOT_FOUND = 'field_not_found',
+    TILE_TARGET_NOT_MATCHED = 'tile_target_not_matched',
+    FILTER_DISABLED = 'filter_disabled',
+}
+
+/**
+ * Represents a single rejected dashboard filter with the reason for rejection
+ */
+export type RejectedDashboardFilter = {
+    filter: DashboardFilterRule;
+    reason: DashboardFilterRejectionReason;
+    details?: string;
+};
+
+/**
+ * Result of applying dashboard filters to a metric query
+ * Contains both successfully applied filters and rejected filters with reasons
+ */
+export type AppliedDashboardFiltersResult = {
+    metricQuery: MetricQuery;
+    appliedFilters: DashboardFilters;
+    rejectedFilters: RejectedDashboardFilter[];
+};
+
+/**
+ * Unified function to apply dashboard filters to a metric query.
+ * This is the single entry point for all dashboard filter applications across:
+ * - Chart preview (AsyncQueryService)
+ * - Saved chart display (ProjectService)
+ * - Download/Export
+ * - Scheduled delivery
+ * - Embedded views (EmbedService)
+ *
+ * It handles:
+ * - Field matching including customDimensions from metricQuery
+ * - Tile-level filter overrides (tileTargets)
+ * - Time-based filter overrides
+ * - Returns detailed information about rejected filters
+ *
+ * @param metricQuery - The base metric query to apply filters to
+ * @param dashboardFilters - Dashboard filters to apply
+ * @param explore - Explore context for field validation
+ * @param tileUuid - Optional tile UUID for tile-level filter overrides
+ * @returns Result containing the enhanced metric query, applied filters, and rejected filters with reasons
+ */
+export const applyDashboardFiltersToMetricQuery = ({
+    metricQuery,
+    dashboardFilters,
+    explore,
+    tileUuid,
+}: {
+    metricQuery: MetricQuery;
+    dashboardFilters: DashboardFilters;
+    explore: Explore;
+    tileUuid?: string;
+}): AppliedDashboardFiltersResult => {
+    const availableFieldIds = getAvailableFilterFieldIds(explore, metricQuery);
+    const rejectedFilters: RejectedDashboardFilter[] = [];
+
+    const allFilterGroups: Array<{
+        key: 'dimensions' | 'metrics' | 'tableCalculations';
+        rules: DashboardFilterRule[];
+    }> = [
+        { key: 'dimensions', rules: dashboardFilters.dimensions },
+        { key: 'metrics', rules: dashboardFilters.metrics },
+        { key: 'tableCalculations', rules: dashboardFilters.tableCalculations },
+    ];
+
+    const processFilterRules = (
+        rules: DashboardFilterRule[],
+    ): DashboardFilterRule[] => {
+        let processedRules = rules;
+
+        if (tileUuid) {
+            const beforeTileFilter = processedRules;
+            processedRules = getDashboardFilterRulesForTile(
+                tileUuid,
+                processedRules,
+            );
+
+            beforeTileFilter.forEach((rule) => {
+                if (
+                    rule.disabled ||
+                    rule.tileTargets?.[tileUuid] === false
+                ) {
+                    rejectedFilters.push({
+                        filter: rule,
+                        reason:
+                            rule.tileTargets?.[tileUuid] === false
+                                ? DashboardFilterRejectionReason.TILE_TARGET_NOT_MATCHED
+                                : DashboardFilterRejectionReason.FILTER_DISABLED,
+                        details:
+                            rule.tileTargets?.[tileUuid] === false
+                                ? `Filter explicitly excluded from tile ${tileUuid}`
+                                : 'Filter is disabled',
+                    });
+                }
+            });
+        }
+
+        const beforeFieldFilter = processedRules;
+        processedRules = getDashboardFilterRulesForTables(
+            availableFieldIds,
+            processedRules,
+        );
+
+        beforeFieldFilter.forEach((rule) => {
+            if (
+                !processedRules.find(
+                    (applied) => applied.id === rule.id,
+                )
+            ) {
+                rejectedFilters.push({
+                    filter: rule,
+                    reason: DashboardFilterRejectionReason.FIELD_NOT_FOUND,
+                    details: `Field "${rule.target.fieldId}" not found in available fields for explore "${explore.name}"`,
+                });
+            }
+        });
+
+        return processedRules;
+    };
+
+    const appliedDashboardFilters: DashboardFilters = {
+        dimensions: processFilterRules(dashboardFilters.dimensions),
+        metrics: processFilterRules(dashboardFilters.metrics),
+        tableCalculations: processFilterRules(
+            dashboardFilters.tableCalculations,
+        ),
+    };
+
     return {
         metricQuery: addDashboardFiltersToMetricQuery(
             metricQuery,
             appliedDashboardFilters,
             explore,
         ),
-        appliedDashboardFilters,
+        appliedFilters: appliedDashboardFilters,
+        rejectedFilters,
     };
 };
 
