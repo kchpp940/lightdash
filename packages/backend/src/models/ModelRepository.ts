@@ -55,6 +55,7 @@ import { SpaceModel } from './SpaceModel';
 import { SpacePermissionModel } from './SpacePermissionModel';
 import { SpotlightTableConfigModel } from './SpotlightTableConfigModel';
 import { SshKeyPairModel } from './SshKeyPairModel';
+import { SqlRunnerResultTemplatesModel } from './SqlRunnerResultTemplatesModel';
 import { TagsModel } from './TagsModel';
 import { UserAttributesModel } from './UserAttributesModel';
 import { UserFavoritesModel } from './UserFavoritesModel';
@@ -111,6 +112,7 @@ export type ModelManifest = {
     spaceModel: SpaceModel;
     spacePermissionModel: SpacePermissionModel;
     sshKeyPairModel: SshKeyPairModel;
+    sqlRunnerResultTemplatesModel: SqlRunnerResultTemplatesModel;
     userAttributesModel: UserAttributesModel;
     userFavoritesModel: UserFavoritesModel;
     userModel: UserModel;
@@ -587,6 +589,17 @@ export class ModelRepository
                 new SshKeyPairModel({
                     database: this.database,
                     encryptionUtil: this.utils.getEncryptionUtil(),
+                }),
+        );
+    }
+
+    public getSqlRunnerResultTemplatesModel(): SqlRunnerResultTemplatesModel {
+        return this.getModel(
+            'sqlRunnerResultTemplatesModel',
+            () =>
+                new SqlRunnerResultTemplatesModel({
+                    database: this.database,
+                    lightdashConfig: this.lightdashConfig,
                 }),
         );
     }

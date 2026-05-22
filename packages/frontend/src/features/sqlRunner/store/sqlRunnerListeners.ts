@@ -95,7 +95,6 @@ export const addChartConfigListener = (
             const selectedChartType = state.sqlRunner.selectedChartType;
 
             if (!resultsRunner || !selectedChartType) return;
-            if (resultsRunner.getColumnNames().length === 0) return;
             const completeConfigByKind = selectCompleteConfigByKind(
                 state,
                 selectedChartType,

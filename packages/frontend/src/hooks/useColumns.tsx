@@ -1,4 +1,5 @@
 import {
+    applyCustomFormat,
     convertFormattedValue,
     DimensionType,
     formatItemValue,
@@ -384,7 +385,11 @@ export const getValueCell = (
     }
 
     // Default text rendering
-    const formatted = formatRowValueFromWarehouse(value);
+    const columnFormatOptions =
+        info.table.options.meta?.columnsConfig?.[info.column.id]?.formatOptions;
+    const formatted = columnFormatOptions
+        ? applyCustomFormat(value, columnFormatOptions)
+        : formatRowValueFromWarehouse(value);
     return <span>{formatted}</span>;
 };
 

@@ -8,6 +8,8 @@ import {
     ApiJobScheduledResponse,
     ApiPromotionChangesResponse,
     ApiSqlChart,
+    ApiSqlRunnerResultTemplate,
+    ApiSqlRunnerResultTemplatesList,
     ApiSuccessEmpty,
     ApiUpdateSqlChart,
     ApiWarehouseTableFields,
@@ -15,12 +17,14 @@ import {
     assertRegisteredAccount,
     CreateSchedulerAndTargetsWithoutIds,
     CreateSqlChart,
+    CreateSqlRunnerResultTemplate,
     CreateVirtualViewPayload,
     QueryExecutionContext,
     SchedulerAndTargets,
     SqlRunnerBody,
     SqlRunnerPivotQueryBody,
     UpdateSqlChart,
+    UpdateSqlRunnerResultTemplate,
     UpdateVirtualViewPayload,
 } from '@lightdash/common';
 import {
@@ -752,6 +756,111 @@ export class SqlRunnerController extends BaseController {
                     savedSqlUuid,
                     body,
                 ),
+        };
+    }
+
+    /**
+     * List SQL Runner result templates for a project
+     * @summary List result templates
+     */
+    @Middlewares([allowApiKeyAuthentication, isAuthenticated])
+    @SuccessResponse('200', 'Success')
+    @Get('/resultTemplates')
+    @OperationId('listSqlRunnerResultTemplates')
+    async listResultTemplates(
+        @Path() projectUuid: string,
+        @Request() req: express.Request,
+    ): Promise<ApiSqlRunnerResultTemplatesList> {
+        assertRegisteredAccount(req.account);
+        this.setStatus(200);
+        return {
+            status: 'ok',
+            results: await this.services
+                .getSqlRunnerResultTemplatesService()
+                .list(toSessionUser(req.account), projectUuid),
+        };
+    }
+
+    /**
+     * Create a SQL Runner result template
+     * @summary Create result template
+     */
+    @Middlewares([
+        allowApiKeyAuthentication,
+        isAuthenticated,
+        unauthorisedInDemo,
+    ])
+    @SuccessResponse('201', 'Created')
+    @Post('/resultTemplates')
+    @OperationId('createSqlRunnerResultTemplate')
+    async createResultTemplate(
+        @Path() projectUuid: string,
+        @Request() req: express.Request,
+        @Body() body: CreateSqlRunnerResultTemplate,
+    ): Promise<ApiSqlRunnerResultTemplate> {
+        assertRegisteredAccount(req.account);
+        this.setStatus(201);
+        return {
+            status: 'ok',
+            results: await this.services
+                .getSqlRunnerResultTemplatesService()
+                .create(toSessionUser(req.account), projectUuid, body),
+        };
+    }
+
+    /**
+     * Update a SQL Runner result template
+     * @summary Update result template
+     */
+    @Middlewares([
+        allowApiKeyAuthentication,
+        isAuthenticated,
+        unauthorisedInDemo,
+    ])
+    @SuccessResponse('200', 'Success')
+    @Patch('/resultTemplates/{uuid}')
+    @OperationId('updateSqlRunnerResultTemplate')
+    async updateResultTemplate(
+        @Path() projectUuid: string,
+        @Path() uuid: string,
+        @Request() req: express.Request,
+        @Body() body: UpdateSqlRunnerResultTemplate,
+    ): Promise<ApiSqlRunnerResultTemplate> {
+        assertRegisteredAccount(req.account);
+        this.setStatus(200);
+        return {
+            status: 'ok',
+            results: await this.services
+                .getSqlRunnerResultTemplatesService()
+                .update(toSessionUser(req.account), projectUuid, uuid, body),
+        };
+    }
+
+    /**
+     * Delete a SQL Runner result template
+     * @summary Delete result template
+     */
+    @Middlewares([
+        allowApiKeyAuthentication,
+        isAuthenticated,
+        unauthorisedInDemo,
+    ])
+    @SuccessResponse('200', 'Success')
+    @Delete('/resultTemplates/{uuid}')
+    @OperationId('deleteSqlRunnerResultTemplate')
+    async deleteResultTemplate(
+        @Path() projectUuid: string,
+        @Path() uuid: string,
+        @Request() req: express.Request,
+    ): Promise<ApiSuccessEmpty> {
+        assertRegisteredAccount(req.account);
+        this.setStatus(200);
+        await this.services
+            .getSqlRunnerResultTemplatesService()
+            .delete(toSessionUser(req.account), projectUuid, uuid);
+        return {
+            status: 'ok',
+            results: undefined,
         };
     }
 }

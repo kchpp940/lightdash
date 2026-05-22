@@ -12,7 +12,8 @@ export const VisualizationConfigPanel: FC<{
     selectedChartType: ChartKind;
     setSelectedChartType: (chartKind: ChartKind) => void;
     columns: VizColumn[];
-}> = ({ selectedChartType, setSelectedChartType, columns }) => {
+    projectUuid?: string;
+}> = ({ selectedChartType, setSelectedChartType, columns, projectUuid }) => {
     const { colorScheme } = useMantineColorScheme();
     const themeOverride = useMemo(
         () => getVizConfigThemeOverride(colorScheme),
@@ -31,7 +32,10 @@ export const VisualizationConfigPanel: FC<{
             </Config>
 
             {selectedChartType === ChartKind.TABLE && (
-                <TableVisConfiguration columns={columns} />
+                <TableVisConfiguration
+                    columns={columns}
+                    projectUuid={projectUuid}
+                />
             )}
             {selectedChartType === ChartKind.VERTICAL_BAR && (
                 <CartesianChartConfig

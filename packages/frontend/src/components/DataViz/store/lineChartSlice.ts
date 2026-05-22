@@ -43,8 +43,8 @@ export const lineChartConfigSlice = createSlice({
             if (!state.fieldConfig && action.payload.config.fieldConfig) {
                 state.fieldConfig = action.payload.config.fieldConfig;
             }
-            // Only set display if not already set (prevents overwrite with empty {})
-            if (!state.display && action.payload.config.display) {
+            // Always load display config when available (don't skip if display already exists)
+            if (action.payload.config.display) {
                 state.display = action.payload.config.display;
             }
 

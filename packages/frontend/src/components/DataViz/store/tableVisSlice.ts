@@ -1,6 +1,7 @@
 import {
     ChartKind,
     isVizTableConfig,
+    type SqlRunnerResultTemplateColumnConfig,
     type VizTableConfig,
     type VizTableDisplay,
     type VizTableOptions,
@@ -57,6 +58,61 @@ export const tableVisSlice = createSlice({
                 columns[reference].visible = visible;
             }
         },
+        applyResultTemplateColumns: (
+            state,
+            action: PayloadAction<{
+                columns: SqlRunnerResultTemplateColumnConfig[];
+            }>,
+        ) => {
+            if (!state.columns) return;
+            const { columns } = action.payload;
+
+            const nextColumns: VizTableConfig['columns'] = {};
+            const sortedColumns = [...columns].sort((a, b) => {
+                const orderA = a.order ?? Number.MAX_SAFE_INTEGER;
+                const orderB = b.order ?? Number.MAX_SAFE_INTEGER;
+                return orderA - orderB;
+            });
+
+            let nextOrder = 0;
+            sortedColumns.forEach((templateCol) => {
+                const existing = state.columns?.[templateCol.reference];
+                if (!existing) return;
+                nextColumns[templateCol.reference] = {
+                    ...existing,
+                    reference: templateCol.reference,
+                    label: templateCol.label,
+                    visible: templateCol.visible,
+                    ...(templateCol.frozen !== undefined
+                        ? { frozen: templateCol.frozen }
+                        : {}),
+                    ...(templateCol.aggregation !== undefined
+                        ? { aggregation: templateCol.aggregation }
+                        : {}),
+                    ...(templateCol.displayStyle !== undefined
+                        ? { displayStyle: templateCol.displayStyle }
+                        : {}),
+                    ...(templateCol.barConfig !== undefined
+                        ? { barConfig: templateCol.barConfig }
+                        : {}),
+                    ...(templateCol.formatOptions !== undefined
+                        ? { formatOptions: templateCol.formatOptions }
+                        : {}),
+                    order: nextOrder++,
+                };
+            });
+
+            Object.entries(state.columns).forEach(([ref, col]) => {
+                if (!nextColumns[ref]) {
+                    nextColumns[ref] = {
+                        ...col,
+                        order: nextOrder++,
+                    };
+                }
+            });
+
+            state.columns = nextColumns;
+        },
     },
     extraReducers: (builder) => {
         builder.addCase(setChartOptionsAndConfig, (state, action) => {
@@ -86,5 +142,8 @@ export const tableVisSlice = createSlice({
     },
 });
 
-export const { updateFieldLabel, updateColumnVisibility } =
-    tableVisSlice.actions;
+export const {
+    updateFieldLabel,
+    updateColumnVisibility,
+    applyResultTemplateColumns,
+} = tableVisSlice.actions;
