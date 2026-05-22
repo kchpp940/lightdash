@@ -103,6 +103,7 @@ export const useDashboardChartReadyQuery = (
             ?.join(',') || '';
 
     const projectUuid = useDashboardContext((c) => c.projectUuid);
+    const schedulerTimezone = useDashboardContext((c) => c.schedulerTimezone);
     const chartQuery = useSavedQuery({
         uuidOrSlug: chartUuid ?? undefined,
         projectUuid,
@@ -196,6 +197,7 @@ export const useDashboardChartReadyQuery = (
             invalidateCache,
             chartParameterValues,
             useSqlPivotResults,
+            schedulerTimezone,
         ],
         [
             chartQuery.data?.projectUuid,
@@ -212,6 +214,7 @@ export const useDashboardChartReadyQuery = (
             invalidateCache,
             chartParameterValues,
             useSqlPivotResults,
+            schedulerTimezone,
         ],
     );
 
@@ -261,6 +264,9 @@ export const useDashboardChartReadyQuery = (
                           invalidateCache,
                           parameters: parameterValues,
                           pivotResults: useSqlPivotResults?.enabled,
+                          ...(schedulerTimezone
+                              ? { timezone: schedulerTimezone }
+                              : {}),
                       },
                   );
 

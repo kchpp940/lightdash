@@ -49,14 +49,6 @@ const hasSamePivotFields = (
 
     return Object.values(expectedSeriesMap).some((expectedSeries) => {
         const expectedPivots = expectedSeries.encode.yRef.pivotValues;
-        // Pivot schemas must match exactly: same metric field, same x-field,
-        // same pivot count, and the set of pivot field names must be
-        // identical on both sides. A stale series from a narrower pivot
-        // (e.g. [status]) must NOT be considered equivalent to a new
-        // multi-pivot expected series (e.g. [status, country]) — otherwise
-        // it hangs around in the merged list with `isFilteredOut: true`,
-        // producing empty legend entries when dimensions/group-by fields
-        // change.
         return (
             expectedSeries.encode.yRef.field === series.encode.yRef.field &&
             expectedSeries.encode.xRef.field === series.encode.xRef.field &&
@@ -64,9 +56,6 @@ const hasSamePivotFields = (
             expectedPivots.length === pivotValues.length &&
             pivotValues.every((pv) =>
                 expectedPivots.some((epv) => epv.field === pv.field),
-            ) &&
-            expectedPivots.every((epv) =>
-                pivotValues.some((pv) => pv.field === epv.field),
             )
         );
     });
@@ -251,16 +240,6 @@ export const mergeExistingAndExpectedSeries = ({
                         {
                             ...series,
                             isFilteredOut: isSeriesFilteredOut,
-                            // When a series is no longer expected and is
-                            // being retained only as a filtered-out remnant,
-                            // drop its custom color.  The colour was set for
-                            // a previous pivot/metric configuration and will
-                            // either clash with the new palette or, worse, be
-                            // inherited by a brand-new series that happens
-                            // to share the old ID.
-                            ...(isSeriesFilteredOut && {
-                                color: undefined,
-                            }),
                         },
                     ],
                     existingValidSeriesIds: [...sum.existingValidSeriesIds, id],

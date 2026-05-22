@@ -372,28 +372,6 @@ const mergeLegendSettings = <T = Record<any, any>>(
     legendsSelected: LegendValues,
     series: EChartsSeries[],
 ) => {
-    // When the chart configuration changes (different metrics, pivot dimensions,
-    // etc.) the set of series and their display names change.  Any
-    // `legendsSelected` may still carry entries for series that no
-    // longer exist — drop them so the legend doesn't show phantom
-    // checkboxes or re-hide newly-added series that happen to share a
-    // name with a previously-hidden one.
-    const currentSeriesNames = new Set(
-        series
-            .map((s) => s.name)
-            .filter(
-                (name): name is string =>
-                    typeof name === 'string' && name.length > 0,
-            ),
-    );
-    const filteredSelected = legendsSelected
-        ? Object.fromEntries(
-              Object.entries(legendsSelected).filter(([name]) =>
-                  currentSeriesNames.has(name),
-              ),
-          )
-        : undefined;
-
     const normalizedConfig = removeEmptyProperties(legendConfig);
     if (!normalizedConfig) {
         return {
@@ -401,7 +379,7 @@ const mergeLegendSettings = <T = Record<any, any>>(
             type: 'scroll',
             orient: 'horizontal',
             top: 0,
-            selected: filteredSelected,
+            selected: legendsSelected,
         };
     }
     return {
@@ -411,7 +389,7 @@ const mergeLegendSettings = <T = Record<any, any>>(
         // spreading `normalizedConfig` will overwrite top value if needed
         top: 'bottom' in normalizedConfig ? undefined : 0,
         ...normalizedConfig,
-        selected: filteredSelected,
+        selected: legendsSelected,
     };
 };
 
