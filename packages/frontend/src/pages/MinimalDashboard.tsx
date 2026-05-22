@@ -232,12 +232,6 @@ const MinimalDashboard: FC = () => {
         key: SessionStorageKeys.SEND_NOW_SCHEDULER_PARAMETERS,
     });
 
-    const [sendNowSchedulerTimezone] = useSessionStorage<
-        string | undefined
-    >({
-        key: SessionStorageKeys.SEND_NOW_SCHEDULER_TIMEZONE,
-    });
-
     const schedulerTabs = useSearchParams('selectedTabs');
     const dateZoom = useDateZoomGranularitySearch();
 
@@ -284,14 +278,6 @@ const MinimalDashboard: FC = () => {
 
         return sendNowSchedulerParameters;
     }, [scheduler, schedulerUuid, sendNowSchedulerParameters]);
-
-    const schedulerTimezone = useMemo(() => {
-        if (schedulerUuid && scheduler && isDashboardScheduler(scheduler)) {
-            return scheduler.timezone;
-        }
-
-        return sendNowSchedulerTimezone;
-    }, [scheduler, schedulerUuid, sendNowSchedulerTimezone]);
 
     const schedulerTabsSelected = useMemo(() => {
         if (schedulerTabs) {
@@ -406,7 +392,6 @@ const MinimalDashboard: FC = () => {
             projectUuid={projectUuid}
             schedulerFilters={schedulerFilters}
             schedulerParameters={schedulerParameters}
-            schedulerTimezone={schedulerTimezone}
             schedulerTabsSelected={schedulerTabsSelected}
             dateZoom={dateZoom}
             defaultInvalidateCache={true}

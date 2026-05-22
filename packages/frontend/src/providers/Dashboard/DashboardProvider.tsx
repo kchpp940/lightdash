@@ -67,7 +67,6 @@ import DashboardContext from './context';
 import DashboardTileStatusProvider from './DashboardTileStatusProvider';
 import useDashboardContext from './useDashboardContext';
 import useDashboardTileStatusContext from './useDashboardTileStatusContext';
-import type { DashboardContextType } from './types';
 
 const emptyFilters: DashboardFilters = {
     dimensions: [],
@@ -78,7 +77,6 @@ const emptyFilters: DashboardFilters = {
 type DashboardProviderProps = React.PropsWithChildren<{
     schedulerFilters?: DashboardFilterRule[] | undefined;
     schedulerParameters?: ParametersValuesMap | undefined;
-    schedulerTimezone?: string | undefined;
     schedulerTabsSelected?: string[] | undefined;
     dateZoom?: DateGranularity | string | undefined;
     projectUuid?: string;
@@ -91,7 +89,6 @@ type DashboardProviderProps = React.PropsWithChildren<{
 const DashboardProviderInner: React.FC<DashboardProviderProps> = ({
     schedulerFilters,
     schedulerParameters,
-    schedulerTimezone,
     schedulerTabsSelected,
     dateZoom,
     projectUuid,
@@ -1495,7 +1492,7 @@ const DashboardProviderInner: React.FC<DashboardProviderProps> = ({
         ],
     );
 
-    const value: DashboardContextType = {
+    const value = {
         projectUuid,
         isDashboardLoading,
         dashboard: dashboard || embedDashboard,
@@ -1581,7 +1578,6 @@ const DashboardProviderInner: React.FC<DashboardProviderProps> = ({
         addParameterDefinitions,
         refreshDashboardVersion,
         isRefreshingDashboardVersion,
-        schedulerTimezone,
     };
     return (
         <DashboardContext.Provider value={value}>

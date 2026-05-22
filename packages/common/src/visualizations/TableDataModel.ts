@@ -29,9 +29,24 @@ export class TableDataModel {
     }
 
     public getVisibleColumns() {
-        return this.getColumns().filter((column) =>
+        const columns = this.getColumns().filter((column) =>
             this.columnsConfig ? this.columnsConfig[column]?.visible : true,
         );
+
+        if (
+            this.columnsConfig &&
+            columns.some(
+                (col) => this.columnsConfig[col]?.order !== undefined,
+            )
+        ) {
+            return [...columns].sort((a, b) => {
+                const orderA = this.columnsConfig[a]?.order ?? Number.MAX_SAFE_INTEGER;
+                const orderB = this.columnsConfig[b]?.order ?? Number.MAX_SAFE_INTEGER;
+                return orderA - orderB;
+            });
+        }
+
+        return columns;
     }
 
     public getRows() {
@@ -66,15 +81,24 @@ export class TableDataModel {
 
     public getResultOptions() {
         const columns = this.getColumns().reduce<VizTableConfig['columns']>(
-            (acc, key) => ({
-                ...acc,
-                [key]: {
-                    visible: this.columnsConfig?.[key]?.visible ?? true,
-                    reference: key,
-                    label: this.columnsConfig?.[key]?.label ?? key,
-                    frozen: this.columnsConfig?.[key]?.frozen ?? false,
-                },
-            }),
+            (acc, key) => {
+                const existingConfig = this.columnsConfig?.[key];
+                return {
+                    ...acc,
+                    [key]: {
+                        visible: existingConfig?.visible ?? true,
+                        reference: key,
+                        label: existingConfig?.label ?? key,
+                        frozen: existingConfig?.frozen ?? false,
+                        order: existingConfig?.order,
+                        aggregation: existingConfig?.aggregation,
+                        displayStyle: existingConfig?.displayStyle,
+                        format: existingConfig?.format,
+                        dateFormat: existingConfig?.dateFormat,
+                        barConfig: existingConfig?.barConfig,
+                    },
+                };
+            },
             {},
         );
 
@@ -90,13 +114,48 @@ export class TableDataModel {
     }
 
     mergeConfig(chartKind: ChartKind.TABLE): VizTableConfig {
+        const resultColumns = this.getResultOptions().defaultColumnConfig;
+        const existingColumns = this.columnsConfig;
+
+        const mergedColumns = Object.keys(resultColumns).reduce<
+            VizTableConfig['columns']
+        >((acc, key) => {
+            const existing = existingColumns?.[key];
+            if (existing) {
+                acc[key] = {
+                    ...resultColumns[key],
+                    ...existing,
+                    visible: existing.visible,
+                    label: existing.label,
+                    frozen: existing.frozen,
+                    order: existing.order,
+                    aggregation: existing.aggregation,
+                    displayStyle: existing.displayStyle,
+                    format: existing.format,
+                    dateFormat: existing.dateFormat,
+                    barConfig: existing.barConfig,
+                };
+            } else {
+                acc[key] = resultColumns[key];
+            }
+            return acc;
+        }, {});
+
+        if (existingColumns) {
+            Object.keys(existingColumns).forEach((key) => {
+                if (!(key in mergedColumns)) {
+                    mergedColumns[key] = existingColumns[key];
+                }
+            });
+        }
+
         return {
             type: chartKind,
             display: {},
             metadata: {
                 version: 1,
             },
-            columns: this.getResultOptions().defaultColumnConfig,
+            columns: mergedColumns,
         };
     }
 

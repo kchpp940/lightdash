@@ -174,15 +174,24 @@ export class CartesianChartDataModel {
         let mergedLayout: PivotChartLayout | undefined =
             existingConfig?.fieldConfig;
 
-        if (!existingConfig?.fieldConfig || !someFieldsMatch) {
+        if (!existingConfig?.fieldConfig) {
             mergedLayout = newDefaultLayout;
+        } else if (!someFieldsMatch && newDefaultLayout) {
+            mergedLayout = {
+                ...newDefaultLayout,
+                x: existingConfig.fieldConfig.x ?? newDefaultLayout.x,
+                y: existingConfig.fieldConfig.y ?? newDefaultLayout.y,
+                groupBy: existingConfig.fieldConfig.groupBy,
+                sortBy: existingConfig.fieldConfig.sortBy,
+                stack: existingConfig.fieldConfig.stack,
+            };
         }
         return {
             metadata: {
                 version: 1,
             },
             type: chartKind,
-            fieldConfig: mergedLayout ?? existingConfig?.fieldConfig,
+            fieldConfig: mergedLayout,
             display: existingConfig?.display ?? {},
         };
     }

@@ -127,11 +127,26 @@ export class PieChartDataModel {
     ): VizPieChartConfig {
         const newDefaultLayout = this.getDefaultLayout();
 
-        const mergedLayout =
+        const xMatches =
             newDefaultLayout?.x?.reference ===
-            currentVizConfig?.fieldConfig?.x?.reference
-                ? currentVizConfig?.fieldConfig
-                : newDefaultLayout;
+            currentVizConfig?.fieldConfig?.x?.reference;
+
+        let mergedLayout: PivotChartLayout | undefined;
+
+        if (!currentVizConfig?.fieldConfig) {
+            mergedLayout = newDefaultLayout;
+        } else if (xMatches) {
+            mergedLayout = currentVizConfig.fieldConfig;
+        } else if (newDefaultLayout) {
+            mergedLayout = {
+                ...newDefaultLayout,
+                x: currentVizConfig.fieldConfig.x ?? newDefaultLayout.x,
+                y: currentVizConfig.fieldConfig.y ?? newDefaultLayout.y,
+                groupBy: currentVizConfig.fieldConfig.groupBy,
+                sortBy: currentVizConfig.fieldConfig.sortBy,
+                stack: currentVizConfig.fieldConfig.stack,
+            };
+        }
 
         return {
             metadata: {

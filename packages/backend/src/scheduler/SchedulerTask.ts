@@ -463,115 +463,9 @@ export default class SchedulerTask {
                 ? scheduler.parameters
                 : undefined;
 
-        const sendNowSchedulerTimezone =
-            !schedulerUuid && isDashboardScheduler(scheduler)
-                ? scheduler.timezone
-                : undefined;
-
         const selectedTabs = isDashboardScheduler(scheduler)
             ? scheduler.selectedTabs
             : null;
-
-        // Compute the unified merged payload once (dashboard defaults + scheduler overrides)
-        // so that IMAGE/PDF session storage and CSV query execution read the exact same
-        // {filters, parameters, timezone} values.
-        let mergedDashboardPayload:
-            | {
-                  filters: DashboardFilters;
-                  parameters: ParametersValuesMap;
-                  timezone: string | undefined;
-                  chartTiles: {
-                      tileUuid: string;
-                      chartUuid: string;
-                      chartName: string;
-                      type: 'chart';
-                  }[];
-                  sqlChartTiles: {
-                      tileUuid: string;
-                      chartUuid: string;
-                      chartName: string;
-                      type: 'sql_chart';
-                  }[];
-              }
-            | undefined;
-
-        if (isDashboardScheduler(scheduler) && dashboardUuid) {
-            const dashboard =
-                await this.schedulerService.dashboardModel.getByIdOrSlug(
-                    dashboardUuid,
-                );
-
-            const mergedFilters: DashboardFilters = {
-                ...dashboard.filters,
-                dimensions: scheduler.filters
-                    ? applyDimensionOverrides(
-                          dashboard.filters,
-                          scheduler.filters,
-                      )
-                    : dashboard.filters.dimensions,
-            };
-
-            const dashboardParams =
-                (dashboard.parameters as Record<
-                    string,
-                    { value: unknown }
-                > | null) ?? {};
-
-            const convertedDashboardParameters: ParametersValuesMap =
-                Object.fromEntries(
-                    Object.entries(dashboardParams).map(
-                        ([key, param]) => [key, param.value],
-                    ),
-                );
-
-            const mergedParameters: ParametersValuesMap = {
-                ...convertedDashboardParameters,
-                ...(scheduler.parameters ?? {}),
-            };
-
-            const chartTiles = dashboard.tiles
-                .filter(isDashboardChartTileType)
-                .filter((tile) => tile.properties.savedChartUuid)
-                .filter((tile) =>
-                    isTileInSelectedTabs(tile, selectedTabs),
-                )
-                .map((tile) => ({
-                    tileUuid: tile.uuid,
-                    chartUuid: tile.properties.savedChartUuid!,
-                    chartName:
-                        tile.properties.title ||
-                        tile.properties.chartName ||
-                        'Unknown Chart',
-                    type: 'chart' as const,
-                }));
-            const sqlChartTiles = dashboard.tiles
-                .filter(isDashboardSqlChartTile)
-                .filter((tile) => !!tile.properties.savedSqlUuid)
-                .map((tile) => ({
-                    tileUuid: tile.uuid,
-                    chartUuid: tile.properties.savedSqlUuid!,
-                    chartName:
-                        tile.properties.title ||
-                        tile.properties.chartName ||
-                        'Unknown SQL Chart',
-                    type: 'sql_chart' as const,
-                }));
-
-            mergedDashboardPayload = {
-                filters: mergedFilters,
-                parameters: mergedParameters,
-                timezone: scheduler.timezone,
-                chartTiles,
-                sqlChartTiles,
-            };
-        }
-
-        // Session-storage values are for "send now" (no schedulerUuid). The frontend
-        // receives raw scheduler overrides and merges them with dashboard defaults
-        // inside DashboardProvider, matching the schedulerUuid path.
-        const sendNowPayloadFilters = sendNowSchedulerFilters;
-        const sendNowPayloadParameters = sendNowSchedulerParameters;
-        const sendNowPayloadTimezone = sendNowSchedulerTimezone;
 
         const context =
             scheduler.thresholds === undefined ||
@@ -630,9 +524,8 @@ export default class SchedulerTask {
                         context: ScreenshotContext.SCHEDULED_DELIVERY,
                         contextId: jobId,
                         selectedTabs,
-                        sendNowSchedulerFilters: sendNowPayloadFilters,
-                        sendNowSchedulerParameters: sendNowPayloadParameters,
-                        sendNowSchedulerTimezone: sendNowPayloadTimezone,
+                        sendNowSchedulerFilters,
+                        sendNowSchedulerParameters,
                     });
                     if (unfurlImage.imageUrl === undefined) {
                         throw new Error('Unable to unfurl image');
@@ -690,9 +583,8 @@ export default class SchedulerTask {
                         context: ScreenshotContext.SCHEDULED_DELIVERY,
                         contextId: jobId,
                         selectedTabs,
-                        sendNowSchedulerFilters: sendNowPayloadFilters,
-                        sendNowSchedulerParameters: sendNowPayloadParameters,
-                        sendNowSchedulerTimezone: sendNowPayloadTimezone,
+                        sendNowSchedulerFilters,
+                        sendNowSchedulerParameters,
                     });
                     if (!unfurlPdf.pdfFile) {
                         throw new Error('Unable to generate PDF');
@@ -828,17 +720,73 @@ export default class SchedulerTask {
                             userId: account.user.id,
                             properties: baseAnalyticsProperties,
                         });
+                        const dashboard =
+                            await this.schedulerService.dashboardModel.getByIdOrSlug(
+                                dashboardUuid,
+                            );
 
-                        // Reuse the unified merged payload computed earlier so
-                        // IMAGE/PDF rendering and CSV export share the exact same
-                        // {filters, parameters, timezone, chartTiles, sqlChartTiles}.
-                        const {
-                            filters: dashboardFilters,
-                            parameters: finalParameters,
-                            timezone: mergedTimezone,
-                            chartTiles,
-                            sqlChartTiles,
-                        } = mergedDashboardPayload!;
+                        const dashboardFilters = dashboard.filters;
+                        const schedulerFilters = isDashboardScheduler(scheduler)
+                            ? scheduler.filters
+                            : undefined;
+
+                        if (schedulerFilters) {
+                            dashboardFilters.dimensions =
+                                applyDimensionOverrides(
+                                    dashboard.filters,
+                                    schedulerFilters,
+                                );
+                        }
+
+                        const dashboardParameters = dashboard.parameters || {};
+                        const schedulerParameters = isDashboardScheduler(
+                            scheduler,
+                        )
+                            ? scheduler.parameters
+                            : undefined;
+
+                        // Convert dashboard parameters to ParametersValuesMap format
+                        const convertedDashboardParameters: ParametersValuesMap =
+                            Object.fromEntries(
+                                Object.entries(dashboardParameters).map(
+                                    ([key, param]) => [key, param.value],
+                                ),
+                            );
+
+                        // Merge scheduler parameters with dashboard parameters (scheduler parameters override)
+                        const finalParameters: ParametersValuesMap = {
+                            ...convertedDashboardParameters,
+                            ...schedulerParameters,
+                        };
+
+                        const chartTiles = dashboard.tiles
+                            .filter(isDashboardChartTileType)
+                            .filter((tile) => tile.properties.savedChartUuid)
+                            .filter((tile) =>
+                                isTileInSelectedTabs(tile, selectedTabs),
+                            )
+                            .map((tile) => ({
+                                tileUuid: tile.uuid,
+                                chartUuid: tile.properties.savedChartUuid!,
+                                // Use tile name as initial chart name, will be updated with actual chart name on success
+                                chartName:
+                                    tile.properties.title ||
+                                    tile.properties.chartName ||
+                                    'Unknown Chart',
+                                type: 'chart' as const,
+                            }));
+                        const sqlChartTiles = dashboard.tiles
+                            .filter(isDashboardSqlChartTile)
+                            .filter((tile) => !!tile.properties.savedSqlUuid)
+                            .map((tile) => ({
+                                tileUuid: tile.uuid,
+                                chartUuid: tile.properties.savedSqlUuid!,
+                                chartName:
+                                    tile.properties.title ||
+                                    tile.properties.chartName ||
+                                    'Unknown SQL Chart',
+                                type: 'sql_chart' as const,
+                            }));
 
                         // Metadata for tracking failures - order matches the promises
                         const chartMetadata = [...chartTiles, ...sqlChartTiles];
@@ -879,7 +827,6 @@ export default class SchedulerTask {
                                             pivotResults:
                                                 pivotResultsFlag.enabled &&
                                                 shouldPivotResults,
-                                            timezone: mergedTimezone,
                                         },
                                     );
                                 const downloadResult =

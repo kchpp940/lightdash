@@ -151,5 +151,4 @@ export type DashboardContextType = {
     setHasDefaultDateZoomGranularityChanged: Dispatch<SetStateAction<boolean>>;
     refreshDashboardVersion: () => Promise<void>;
     isRefreshingDashboardVersion: boolean;
-    schedulerTimezone?: string | undefined;
 };

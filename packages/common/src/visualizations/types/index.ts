@@ -1,5 +1,5 @@
 import { type AnyType } from '../../types/any';
-import { DimensionType, TableCalculationType } from '../../types/field';
+import { DimensionType, Format, TableCalculationType } from '../../types/field';
 import { type PivotSortAnchor } from '../../types/metricQuery';
 import { type PivotConfiguration } from '../../types/pivot';
 import { type RawResultRow } from '../../types/results';
@@ -209,6 +209,8 @@ export type VizColumnConfig = {
     order?: number;
     aggregation?: VizAggregationOptions;
     displayStyle?: 'text' | 'bar';
+    format?: Format | string;
+    dateFormat?: string;
     barConfig?: {
         min?: number; // Default: auto-calculate from column
         max?: number; // Default: auto-calculate from column

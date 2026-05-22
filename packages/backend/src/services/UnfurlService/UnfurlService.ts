@@ -567,7 +567,6 @@ export class UnfurlService extends BaseService {
         selectedTabs,
         sendNowSchedulerFilters,
         sendNowSchedulerParameters,
-        sendNowSchedulerTimezone,
     }: {
         url: string;
         lightdashPage?: LightdashPage;
@@ -582,7 +581,6 @@ export class UnfurlService extends BaseService {
         selectedTabs: string[] | null;
         sendNowSchedulerFilters?: DashboardFilterRule[] | undefined;
         sendNowSchedulerParameters?: ParametersValuesMap | undefined;
-        sendNowSchedulerTimezone?: string | undefined;
     }): Promise<{
         imageUrl?: string;
         pdfFile?: { source: string; fileName: string };
@@ -610,7 +608,6 @@ export class UnfurlService extends BaseService {
             selectedTabs,
             sendNowSchedulerFilters,
             sendNowSchedulerParameters,
-            sendNowSchedulerTimezone,
         };
 
         const result = await this.saveScreenshot({
@@ -921,7 +918,6 @@ export class UnfurlService extends BaseService {
         selectedTabs,
         sendNowSchedulerFilters,
         sendNowSchedulerParameters,
-        sendNowSchedulerTimezone,
         outputFormat = 'image',
         withPdf = false,
     }: {
@@ -945,7 +941,6 @@ export class UnfurlService extends BaseService {
         selectedTabs: string[] | null;
         sendNowSchedulerFilters?: DashboardFilterRule[] | undefined;
         sendNowSchedulerParameters?: ParametersValuesMap | undefined;
-        sendNowSchedulerTimezone?: string | undefined;
         outputFormat?: 'image' | 'pdf';
         withPdf?: boolean;
     }): Promise<{ imageBuffer?: Buffer; pdfBuffer?: Buffer } | undefined> {
@@ -1070,7 +1065,7 @@ export class UnfurlService extends BaseService {
                         }
                     });
 
-                    // Add sendNowSchedulerFilters, sendNowSchedulerParameters, and sendNowSchedulerTimezone to the page session storage
+                    // Add sendNowSchedulerFilters and sendNowSchedulerParameters to the page session storage
                     await page.addInitScript(
                         (storage) => {
                             for (const [key, value] of Object.entries(
@@ -1089,8 +1084,6 @@ export class UnfurlService extends BaseService {
                                 sendNowSchedulerFilters,
                             [SessionStorageKeys.SEND_NOW_SCHEDULER_PARAMETERS]:
                                 sendNowSchedulerParameters,
-                            [SessionStorageKeys.SEND_NOW_SCHEDULER_TIMEZONE]:
-                                sendNowSchedulerTimezone,
                         },
                     );
 

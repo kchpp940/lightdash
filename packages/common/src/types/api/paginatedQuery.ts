@@ -47,7 +47,6 @@ export type ExecuteAsyncDashboardChartRequestParams =
         dateZoom?: DateZoom;
         limit?: number | null | undefined;
         pivotResults?: boolean;
-        timezone?: string;
     };
 
 export type ExecuteAsyncSqlQueryRequestParams =

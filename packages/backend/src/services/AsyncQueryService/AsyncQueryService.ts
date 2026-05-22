@@ -4304,7 +4304,6 @@ export class AsyncQueryService extends ProjectService {
         limit,
         parameters,
         pivotResults,
-        timezone,
     }: ExecuteAsyncDashboardChartQueryArgs): Promise<ApiExecuteAsyncDashboardChartQueryResults> {
         assertIsAccountWithOrg(account);
 
@@ -4371,7 +4370,6 @@ export class AsyncQueryService extends ProjectService {
                 dashboardSorts && dashboardSorts.length > 0
                     ? dashboardSorts
                     : savedChart.metricQuery.sorts,
-            ...(timezone !== undefined ? { timezone } : {}),
         };
 
         const metricQueryWithLimit = applyMetricQueryLimit(
