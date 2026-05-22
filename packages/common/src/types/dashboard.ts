@@ -459,3 +459,51 @@ export type ApiDashboardRollbackResponse = {
     status: 'ok';
     results: undefined;
 };
+
+export type DashboardFilterPreset = {
+    uuid: string;
+    dashboardUuid: string;
+    name: string;
+    description?: string | null;
+    filters: DashboardFilters;
+    temporaryFilters: DashboardFilters | null;
+    parameters: DashboardParameters | null;
+    dateZoomGranularity: string | null;
+    createdByUser: UpdatedByUser | null;
+    createdAt: Date;
+    updatedAt: Date;
+};
+
+export type CreateDashboardFilterPreset = {
+    dashboardUuid: string;
+    name: string;
+    description?: string;
+    filters: DashboardFilters;
+    temporaryFilters?: DashboardFilters;
+    parameters?: DashboardParameters;
+    dateZoomGranularity?: string;
+};
+
+export type UpdateDashboardFilterPreset = {
+    name?: string;
+    description?: string;
+    filters?: DashboardFilters;
+    temporaryFilters?: DashboardFilters;
+    parameters?: DashboardParameters;
+    dateZoomGranularity?: string;
+};
+
+export type ApiDashboardFilterPresetsResponse = {
+    status: 'ok';
+    results: DashboardFilterPreset[];
+};
+
+export type ApiDashboardFilterPresetResponse = {
+    status: 'ok';
+    results: DashboardFilterPreset;
+};
+
+export type ApiDashboardFilterPresetDeleteResponse = {
+    status: 'ok';
+    results: undefined;
+};

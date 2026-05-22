@@ -151,4 +151,6 @@ export type DashboardContextType = {
     setHasDefaultDateZoomGranularityChanged: Dispatch<SetStateAction<boolean>>;
     refreshDashboardVersion: () => Promise<void>;
     isRefreshingDashboardVersion: boolean;
+    activePresetUuid: string | undefined;
+    setActivePresetUuid: Dispatch<SetStateAction<string | undefined>>;
 };

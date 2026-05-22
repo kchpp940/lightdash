@@ -73,33 +73,6 @@ export class TableDataModel {
                     reference: key,
                     label: this.columnsConfig?.[key]?.label ?? key,
                     frozen: this.columnsConfig?.[key]?.frozen ?? false,
-                    ...(this.columnsConfig?.[key]?.order !== undefined
-                        ? { order: this.columnsConfig?.[key]?.order }
-                        : {}),
-                    ...(this.columnsConfig?.[key]?.aggregation !==
-                    undefined
-                        ? {
-                              aggregation:
-                                  this.columnsConfig?.[key]?.aggregation,
-                          }
-                        : {}),
-                    ...(this.columnsConfig?.[key]?.displayStyle !==
-                    undefined
-                        ? {
-                              displayStyle:
-                                  this.columnsConfig?.[key]?.displayStyle,
-                          }
-                        : {}),
-                    ...(this.columnsConfig?.[key]?.barConfig !== undefined
-                        ? { barConfig: this.columnsConfig?.[key]?.barConfig }
-                        : {}),
-                    ...(this.columnsConfig?.[key]?.formatOptions !==
-                    undefined
-                        ? {
-                              formatOptions:
-                                  this.columnsConfig?.[key]?.formatOptions,
-                          }
-                        : {}),
                 },
             }),
             {},

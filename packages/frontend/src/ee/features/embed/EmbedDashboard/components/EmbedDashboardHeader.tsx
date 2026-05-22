@@ -1,4 +1,5 @@
 import {
+    DashboardFilterPreset,
     isFilterInteractivityEnabled,
     isParameterInteractivityEnabled,
     type Dashboard,
@@ -6,6 +7,8 @@ import {
 } from '@lightdash/common';
 import { Group } from '@mantine-8/core';
 import { type FC } from 'react';
+import DashboardFilterPresets from '../../../../../components/common/Dashboard/DashboardFilterPresets/DashboardFilterPresets';
+import useDashboardContext from '../../../../../providers/Dashboard/useDashboardContext';
 import { DateZoom } from '../../../../../features/dateZoom';
 import EmbedDashboardExportPdf from './EmbedDashboardExportPdf';
 import EmbedDashboardFilters from './EmbedDashboardFilters';
@@ -17,6 +20,28 @@ type Props = {
 };
 
 const EmbedDashboardHeader: FC<Props> = ({ dashboard, projectUuid }) => {
+    const setDashboardFilters = useDashboardContext((c) => c.setDashboardFilters);
+    const setDashboardTemporaryFilters = useDashboardContext((c) => c.setDashboardTemporaryFilters);
+    const setDateZoomGranularity = useDashboardContext((c) => c.setDateZoomGranularity);
+    const setParameter = useDashboardContext((c) => c.setParameter);
+
+    const handleSelectPreset = (preset: DashboardFilterPreset) => {
+        if (preset.filters) {
+            setDashboardFilters(preset.filters);
+        }
+        if (preset.temporaryFilters) {
+            setDashboardTemporaryFilters(preset.temporaryFilters);
+        }
+        if (preset.parameters) {
+            Object.entries(preset.parameters).forEach(([key, value]) => {
+                setParameter(key, value as any);
+            });
+        }
+        if (preset.dateZoomGranularity) {
+            setDateZoomGranularity(preset.dateZoomGranularity);
+        }
+    };
+
     const hasHeader =
         dashboard.canDateZoom ||
         isParameterInteractivityEnabled(dashboard.parameterInteractivity) ||
@@ -51,7 +76,7 @@ const EmbedDashboardHeader: FC<Props> = ({ dashboard, projectUuid }) => {
                 dashboard.parameterInteractivity,
             ) && <EmbedDashboardParameters />}
             {dashboard.canDateZoom && <DateZoom isEditMode={false} />}
-
+            <DashboardFilterPresets onSelectPreset={handleSelectPreset} />
             {dashboard.canExportPagePdf && (
                 <EmbedDashboardExportPdf
                     dashboard={dashboard}

@@ -104,7 +104,6 @@ export const Sidebar: FC<Props> = ({ setSidebarOpen }) => {
                             dispatch(setSelectedChartType(value))
                         }
                         columns={sqlColumns || []}
-                        projectUuid={projectUuid}
                     />
                 </Stack>
             </ScrollArea>

@@ -59,7 +59,6 @@ import { SpacePermissionService } from './SpaceService/SpacePermissionService';
 import { SpaceService } from './SpaceService/SpaceService';
 import { SpotlightService } from './SpotlightService/SpotlightService';
 import { SshKeyPairService } from './SshKeyPairService';
-import { SqlRunnerResultTemplatesService } from './SqlRunnerResultTemplatesService/SqlRunnerResultTemplatesService';
 import { UnfurlService } from './UnfurlService/UnfurlService';
 import { UserAttributesService } from './UserAttributesService/UserAttributesService';
 import { UserService } from './UserService';
@@ -101,7 +100,6 @@ interface ServiceManifest {
     shareService: ShareService;
     slackIntegrationService: SlackIntegrationService;
     sshKeyPairService: SshKeyPairService;
-    sqlRunnerResultTemplatesService: SqlRunnerResultTemplatesService;
     spacePermissionService: SpacePermissionService;
     spaceService: SpaceService;
     unfurlService: UnfurlService;
@@ -377,6 +375,8 @@ export class ServiceRepository
                     spacePermissionService: this.getSpacePermissionService(),
                     contentVerificationModel:
                         this.models.getContentVerificationModel(),
+                    dashboardFilterPresetModel:
+                        this.models.getDashboardFilterPresetModel(),
                 }),
         );
     }
@@ -834,20 +834,6 @@ export class ServiceRepository
             () =>
                 new SshKeyPairService({
                     sshKeyPairModel: this.models.getSshKeyPairModel(),
-                }),
-        );
-    }
-
-    public getSqlRunnerResultTemplatesService(): SqlRunnerResultTemplatesService {
-        return this.getService(
-            'sqlRunnerResultTemplatesService',
-            () =>
-                new SqlRunnerResultTemplatesService({
-                    lightdashConfig: this.context.lightdashConfig,
-                    analytics: this.context.lightdashAnalytics,
-                    projectModel: this.models.getProjectModel(),
-                    sqlRunnerResultTemplatesModel:
-                        this.models.getSqlRunnerResultTemplatesModel(),
                 }),
         );
     }

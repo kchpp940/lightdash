@@ -17,6 +17,7 @@ export const DashboardTileMarkdownsTableName = 'dashboard_tile_markdowns';
 export const DashboardTileLoomsTableName = 'dashboard_tile_looms';
 export const DashboardTileHeadingsTableName = 'dashboard_tile_headings';
 export const DashboardTileDataAppsTableName = 'dashboard_tile_data_apps';
+export const DashboardFilterPresetsTableName = 'dashboard_filter_presets';
 export const DashboardTabsTableName = 'dashboard_tabs';
 
 export type DbDashboard = {
@@ -181,4 +182,45 @@ export type DashboardTabsTable = Knex.CompositeTableType<
     DbDashboardTabs,
     CreateDashboardTabs,
     UpdateDashboardTabs
+>;
+
+type DbDashboardFilterPreset = {
+    dashboard_filter_preset_uuid: string;
+    dashboard_id: number;
+    name: string;
+    description: string | null;
+    filters: DashboardFilters;
+    temporary_filters: DashboardFilters | null;
+    parameters: DashboardParameters | null;
+    date_zoom_granularity: string | null;
+    created_by_user_uuid: string | null;
+    created_at: Date;
+    updated_at: Date;
+};
+
+type DbCreateDashboardFilterPreset = {
+    dashboard_filter_preset_uuid?: string;
+    dashboard_id: number;
+    name: string;
+    description?: string | null;
+    filters: DashboardFilters;
+    temporary_filters?: DashboardFilters | null;
+    parameters?: DashboardParameters | null;
+    date_zoom_granularity?: string | null;
+    created_by_user_uuid?: string | null;
+};
+
+type DbUpdateDashboardFilterPreset = {
+    name?: string;
+    description?: string | null;
+    filters?: DashboardFilters;
+    temporary_filters?: DashboardFilters | null;
+    parameters?: DashboardParameters | null;
+    date_zoom_granularity?: string | null;
+};
+
+export type DashboardFilterPresetsTable = Knex.CompositeTableType<
+    DbDashboardFilterPreset,
+    DbCreateDashboardFilterPreset,
+    DbUpdateDashboardFilterPreset
 >;

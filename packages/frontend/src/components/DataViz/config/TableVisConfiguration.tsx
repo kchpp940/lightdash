@@ -1,5 +1,5 @@
 import { type VizColumn } from '@lightdash/common';
-import { ActionIcon, Group, ScrollArea, TextInput } from '@mantine/core';
+import { ActionIcon, ScrollArea, TextInput } from '@mantine/core';
 import { IconEye, IconEyeOff } from '@tabler/icons-react';
 import { type FC } from 'react';
 import {
@@ -13,12 +13,8 @@ import {
     updateColumnVisibility,
     updateFieldLabel,
 } from '../store/tableVisSlice';
-import { ResultTemplateMenu } from './ResultTemplateMenu';
 
-const TableVisConfiguration: FC<{
-    columns: VizColumn[];
-    projectUuid?: string;
-}> = ({ columns, projectUuid }) => {
+const TableVisConfiguration: FC<{ columns: VizColumn[] }> = ({ columns }) => {
     const dispatch = useVizDispatch();
 
     const columnsConfig = useVizSelector(
@@ -40,79 +36,74 @@ const TableVisConfiguration: FC<{
         >
             <Config>
                 <Config.Section>
-                <Group position="apart" mb="md">
                     <Config.Heading>Column labels</Config.Heading>
-                    {projectUuid && (
-                        <ResultTemplateMenu projectUuid={projectUuid} />
-                    )}
-                </Group>
 
-                {Object.keys(columnsConfig).map((reference) => {
-                    const fieldType = columns?.find(
-                        (c) => c.reference === reference,
-                    )?.type;
+                    {Object.keys(columnsConfig).map((reference) => {
+                        const fieldType = columns?.find(
+                            (c) => c.reference === reference,
+                        )?.type;
 
-                    return (
-                        <TextInput
-                            key={reference}
-                            radius="md"
-                            value={columnsConfig[reference].label}
-                            icon={
-                                fieldType && (
-                                    <TableFieldIcon fieldType={fieldType} />
-                                )
-                            }
-                            readOnly={!columnsConfig[reference].visible}
-                            rightSection={
-                                <ActionIcon
-                                    onClick={() =>
-                                        dispatch(
-                                            updateColumnVisibility({
-                                                reference,
-                                                visible:
-                                                    !columnsConfig[
-                                                        reference
-                                                    ].visible,
-                                            }),
-                                        )
-                                    }
-                                >
-                                    <MantineIcon
-                                        icon={
-                                            columnsConfig[reference].visible
-                                                ? IconEye
-                                                : IconEyeOff
+                        return (
+                            <TextInput
+                                key={reference}
+                                radius="md"
+                                value={columnsConfig[reference].label}
+                                icon={
+                                    fieldType && (
+                                        <TableFieldIcon fieldType={fieldType} />
+                                    )
+                                }
+                                readOnly={!columnsConfig[reference].visible}
+                                rightSection={
+                                    <ActionIcon
+                                        onClick={() =>
+                                            dispatch(
+                                                updateColumnVisibility({
+                                                    reference,
+                                                    visible:
+                                                        !columnsConfig[
+                                                            reference
+                                                        ].visible,
+                                                }),
+                                            )
                                         }
-                                    />
-                                </ActionIcon>
-                            }
-                            onChange={(e) => {
-                                dispatch(
-                                    updateFieldLabel({
-                                        reference,
-                                        label: e.target.value,
-                                    }),
-                                );
-                            }}
-                            styles={(theme) => ({
-                                input: {
-                                    backgroundColor: !columnsConfig[
-                                        reference
-                                    ].visible
-                                        ? theme.colors.ldGray[1]
-                                        : '',
-                                    cursor: !columnsConfig[reference]
-                                        .visible
-                                        ? 'not-allowed'
-                                        : 'text',
-                                },
-                            })}
-                        />
-                    );
-                })}
-            </Config.Section>
-        </Config>
-    </ScrollArea>
+                                    >
+                                        <MantineIcon
+                                            icon={
+                                                columnsConfig[reference].visible
+                                                    ? IconEye
+                                                    : IconEyeOff
+                                            }
+                                        />
+                                    </ActionIcon>
+                                }
+                                onChange={(e) => {
+                                    dispatch(
+                                        updateFieldLabel({
+                                            reference,
+                                            label: e.target.value,
+                                        }),
+                                    );
+                                }}
+                                styles={(theme) => ({
+                                    input: {
+                                        backgroundColor: !columnsConfig[
+                                            reference
+                                        ].visible
+                                            ? theme.colors.ldGray[1]
+                                            : '',
+                                        cursor: !columnsConfig[reference]
+                                            .visible
+                                            ? 'not-allowed'
+                                            : 'text',
+                                    },
+                                })}
+                            />
+                        );
+                    })}
+                </Config.Section>
+            </Config>
+        </ScrollArea>
     );
 };
 

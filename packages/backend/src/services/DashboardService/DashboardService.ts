@@ -4,11 +4,13 @@ import {
     BulkActionable,
     ContentType,
     CreateDashboard,
+    CreateDashboardFilterPreset,
     CreateDashboardWithCharts,
     CreateSavedChart,
     CreateSchedulerAndTargetsWithoutIds,
     Dashboard,
     DashboardDAO,
+    DashboardFilterPreset,
     DashboardTab,
     DashboardTileTypes,
     DashboardVersionedFields,
@@ -36,6 +38,7 @@ import {
     SessionUser,
     TogglePinnedItemInfo,
     UpdateDashboard,
+    UpdateDashboardFilterPreset,
     UpdateMultipleDashboards,
     type ChartFieldUpdates,
     type ChartVersionDifference,
@@ -66,6 +69,7 @@ import { AnalyticsModel } from '../../models/AnalyticsModel';
 import type { CatalogModel } from '../../models/CatalogModel/CatalogModel';
 import { getChartFieldUsageChanges } from '../../models/CatalogModel/utils';
 import { ContentVerificationModel } from '../../models/ContentVerificationModel';
+import { DashboardFilterPresetModel } from '../../models/DashboardFilterPresetModel/DashboardFilterPresetModel';
 import { DashboardModel } from '../../models/DashboardModel/DashboardModel';
 import { OrganizationModel } from '../../models/OrganizationModel';
 import { PinnedListModel } from '../../models/PinnedListModel';
@@ -103,6 +107,7 @@ type DashboardServiceArguments = {
     organizationModel: OrganizationModel;
     spacePermissionService: SpacePermissionService;
     contentVerificationModel: ContentVerificationModel;
+    dashboardFilterPresetModel: DashboardFilterPresetModel;
 };
 
 export class DashboardService
@@ -143,6 +148,8 @@ export class DashboardService
 
     contentVerificationModel: ContentVerificationModel;
 
+    dashboardFilterPresetModel: DashboardFilterPresetModel;
+
     constructor({
         lightdashConfig,
         analytics,
@@ -161,6 +168,7 @@ export class DashboardService
         organizationModel,
         spacePermissionService,
         contentVerificationModel,
+        dashboardFilterPresetModel,
     }: DashboardServiceArguments) {
         super();
         this.lightdashConfig = lightdashConfig;
@@ -180,6 +188,7 @@ export class DashboardService
         this.slackClient = slackClient;
         this.spacePermissionService = spacePermissionService;
         this.contentVerificationModel = contentVerificationModel;
+        this.dashboardFilterPresetModel = dashboardFilterPresetModel;
     }
 
     async verifyDashboard(
@@ -2298,5 +2307,50 @@ export class DashboardService
             }
             throw error;
         }
+    }
+
+    async getAllFilterPresets(
+        user: SessionUser,
+        dashboardUuid: string,
+    ): Promise<DashboardFilterPreset[]> {
+        await this.getByIdOrSlug(user, dashboardUuid);
+        return this.dashboardFilterPresetModel.getAllForDashboard(dashboardUuid);
+    }
+
+    async getFilterPreset(
+        user: SessionUser,
+        dashboardUuid: string,
+        presetUuid: string,
+    ): Promise<DashboardFilterPreset> {
+        await this.getByIdOrSlug(user, dashboardUuid);
+        return this.dashboardFilterPresetModel.getById(dashboardUuid, presetUuid);
+    }
+
+    async createFilterPreset(
+        user: SessionUser,
+        dashboardUuid: string,
+        data: CreateDashboardFilterPreset,
+    ): Promise<DashboardFilterPreset> {
+        await this.getByIdOrSlug(user, dashboardUuid);
+        return this.dashboardFilterPresetModel.create(dashboardUuid, data, user);
+    }
+
+    async updateFilterPreset(
+        user: SessionUser,
+        dashboardUuid: string,
+        presetUuid: string,
+        data: UpdateDashboardFilterPreset,
+    ): Promise<DashboardFilterPreset> {
+        await this.getByIdOrSlug(user, dashboardUuid);
+        return this.dashboardFilterPresetModel.update(dashboardUuid, presetUuid, data);
+    }
+
+    async deleteFilterPreset(
+        user: SessionUser,
+        dashboardUuid: string,
+        presetUuid: string,
+    ): Promise<void> {
+        await this.getByIdOrSlug(user, dashboardUuid);
+        await this.dashboardFilterPresetModel.delete(dashboardUuid, presetUuid);
     }
 }

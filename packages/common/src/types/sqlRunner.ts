@@ -28,7 +28,6 @@ import { type Project } from './projects';
 import { type RawResultRow } from './results';
 import { type ChartKind } from './savedCharts';
 import { SchedulerJobStatus, type TraceTaskBase } from './scheduler';
-import { type CustomFormat } from './field';
 import { type SpaceSummary } from './space';
 import { type LightdashUser } from './user';
 
@@ -346,57 +345,4 @@ export type ApiGithubDbtWritePreview = {
         files: string[];
         owner: string;
     };
-};
-
-export type SqlRunnerResultTemplateColumnConfig = {
-    reference: string;
-    label: string;
-    visible: boolean;
-    frozen?: boolean;
-    order?: number;
-    aggregation?: VizAggregationOptions;
-    displayStyle?: 'text' | 'bar';
-    barConfig?: {
-        min?: number;
-        max?: number;
-        color?: string;
-    };
-    formatOptions?: CustomFormat;
-};
-
-export type SqlRunnerResultTemplate = {
-    uuid: string;
-    name: string;
-    description: string | null;
-    projectUuid: string;
-    columns: SqlRunnerResultTemplateColumnConfig[];
-    createdAt: Date;
-    updatedAt: Date;
-    createdBy: {
-        userUuid: string;
-        firstName: string;
-        lastName: string;
-    } | null;
-};
-
-export type CreateSqlRunnerResultTemplate = {
-    name: string;
-    description?: string | null;
-    columns: SqlRunnerResultTemplateColumnConfig[];
-};
-
-export type UpdateSqlRunnerResultTemplate = {
-    name?: string;
-    description?: string | null;
-    columns?: SqlRunnerResultTemplateColumnConfig[];
-};
-
-export type ApiSqlRunnerResultTemplate = {
-    status: 'ok';
-    results: SqlRunnerResultTemplate;
-};
-
-export type ApiSqlRunnerResultTemplatesList = {
-    status: 'ok';
-    results: SqlRunnerResultTemplate[];
 };

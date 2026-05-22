@@ -232,10 +232,6 @@ import {
     SavedSqlVersionsTableName,
 } from '../database/entities/savedSql';
 import {
-    SqlRunnerResultTemplatesTable,
-    SqlRunnerResultTemplatesTableName,
-} from '../database/entities/sqlRunnerResultTemplates';
-import {
     SchedulerEmailTargetTable,
     SchedulerEmailTargetTableName,
     SchedulerGoogleChatTargetTable,
@@ -547,6 +543,5 @@ declare module 'knex/types/tables' {
         [ContentVerificationTableName]: ContentVerificationTable;
         [AppsTableName]: AppsTable;
         [AppVersionsTableName]: AppVersionsTable;
-        [SqlRunnerResultTemplatesTableName]: SqlRunnerResultTemplatesTable;
     }
 }

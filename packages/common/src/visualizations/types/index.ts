@@ -1,5 +1,5 @@
 import { type AnyType } from '../../types/any';
-import { type CustomFormat, DimensionType, TableCalculationType } from '../../types/field';
+import { DimensionType, TableCalculationType } from '../../types/field';
 import { type PivotSortAnchor } from '../../types/metricQuery';
 import { type PivotConfiguration } from '../../types/pivot';
 import { type RawResultRow } from '../../types/results';
@@ -214,7 +214,6 @@ export type VizColumnConfig = {
         max?: number; // Default: auto-calculate from column
         color?: string; // Default: '#5470c6'
     };
-    formatOptions?: CustomFormat;
 };
 
 export type VizColumnsConfig = { [key: string]: VizColumnConfig };
