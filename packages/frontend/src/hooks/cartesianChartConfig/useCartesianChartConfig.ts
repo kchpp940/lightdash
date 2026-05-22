@@ -25,7 +25,7 @@ import {
     type XAxis,
 } from '@lightdash/common';
 import { produce } from 'immer';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
     getMarkLineAxis,
     type ReferenceLineField,
@@ -597,11 +597,48 @@ const useCartesianChartConfig = ({
                 (prevState) =>
                     prevState && {
                         ...prevState,
-                        series: prevState?.series?.map((series) => ({
-                            ...series,
-                            type,
-                            areaStyle: hasAreaStyle ? {} : undefined,
-                        })),
+                        series: prevState?.series?.map((series) => {
+                            const nextAreaStyle = hasAreaStyle ? {} : undefined;
+                            // When the chart type changes, strip out per-series
+                            // properties that only make sense for the previous
+                            // type. Without this, switching between line, bar,
+                            // stacked/area, etc. can leave behind stale
+                            // `smooth`, `showSymbol`, `markLine`, or
+                            // `stackLabel` values that later surface as wrong
+                            // axes, wrong colors, or empty legend entries.
+                            const hasStack =
+                                series.stack !== undefined &&
+                                series.stack !== null;
+                            return {
+                                ...series,
+                                type,
+                                areaStyle: nextAreaStyle,
+                                // Line/area-specific properties do not apply
+                                // to bar or scatter charts.
+                                ...(type !== CartesianSeriesType.LINE &&
+                                    type !== CartesianSeriesType.AREA && {
+                                        smooth: undefined,
+                                        showSymbol: undefined,
+                                    }),
+                                // `stackLabel` is only meaningful when the
+                                // series is actually stacked. If `stack` was
+                                // cleared (e.g. disabling stacking while
+                                // switching type), drop the label config too.
+                                ...(!hasStack && {
+                                    stackLabel: undefined,
+                                }),
+                                // `markLine` is retained when both the old and
+                                // new types support reference lines. When
+                                // switching to a type where it has no effect,
+                                // clear it to avoid carrying over stale axis
+                                // references from a previous layout.
+                                ...(type !== CartesianSeriesType.LINE &&
+                                    type !== CartesianSeriesType.AREA &&
+                                    type !== CartesianSeriesType.BAR && {
+                                        markLine: undefined,
+                                    }),
+                            };
+                        }),
                         xAxis: prevState?.xAxis?.map((axis) => ({
                             ...axis,
                             // If the chart is not a bar chart, and the xAxis is sorted by bar totals, set the sort type to default ( bar totals are not applied to non-bar charts )
@@ -720,6 +757,13 @@ const useCartesianChartConfig = ({
                                         ? field
                                         : 'stack-all-series'
                                     : undefined,
+                                // If stacking is being disabled, clear any
+                                // residual stackLabel setting so the config
+                                // panel doesn't show toggles that no longer
+                                // affect the chart.
+                                ...(!stackBoolean && {
+                                    stackLabel: undefined,
+                                }),
                             };
                         }
                         return series;
@@ -1154,6 +1198,147 @@ const useCartesianChartConfig = ({
         seriesHiddenStatesKey, // Re-run when series hidden states change
         columnLimit,
     ]);
+
+    // Reset xAxis[0] bounds when the x-axis field changes.  These settings
+    // (min/max/minOffset/maxOffset) are tied to the data range of the
+    // previous field and would produce nonsense or invisible axes if carried
+    // over to a different field (e.g. date → category, value → date).
+    const prevXFieldRef = useRef<string | undefined>(undefined);
+    useEffect(() => {
+        const currentXField = dirtyLayout?.xField;
+        if (
+            prevXFieldRef.current !== undefined &&
+            prevXFieldRef.current !== currentXField
+        ) {
+            setDirtyEchartsConfig((prev) => {
+                if (!prev?.xAxis) return prev;
+                return {
+                    ...prev,
+                    xAxis: prev.xAxis.map((axis, i) =>
+                        i === 0
+                            ? {
+                                  ...axis,
+                                  min: undefined,
+                                  max: undefined,
+                                  minOffset: undefined,
+                                  maxOffset: undefined,
+                              }
+                            : axis,
+                    ),
+                };
+            });
+        }
+        prevXFieldRef.current = currentXField;
+    }, [dirtyLayout?.xField]);
+
+    // Reset yAxis[i] bounds when the y-axis field at that index changes.
+    // Same rationale as xAxis above: the old min/max may be outside the
+    // new field's data range.
+    const prevYFieldRef = useRef<string[]>([]);
+    useEffect(() => {
+        const currentYField = dirtyLayout?.yField || [];
+        const prevYField = prevYFieldRef.current;
+        const hasChanged =
+            prevYField.length !== currentYField.length ||
+            prevYField.some((f, i) => f !== currentYField[i]);
+
+        if (prevYField.length > 0 && hasChanged) {
+            setDirtyEchartsConfig((prev) => {
+                if (!prev?.yAxis) return prev;
+                return {
+                    ...prev,
+                    yAxis: prev.yAxis.map((axis, i) => ({
+                        ...axis,
+                        ...(prevYField[i] !== currentYField[i] && {
+                            min: undefined,
+                            max: undefined,
+                        }),
+                    })),
+                };
+            });
+        }
+        prevYFieldRef.current = currentYField;
+    }, [dirtyLayout?.yField]);
+
+    // Clean stale entries from the shared per-series metadata (color) store.
+    // When the set of series IDs changes (metrics, pivot dimensions, or x/y
+    // fields change), old entries can accumulate and, worse, a brand-new
+    // series that happens to share an old ID would inherit the previous
+    // colour.  Only keep entries whose series ID still exists in the
+    // current dirty config.
+    useEffect(() => {
+        if (!dirtyMetadata) return;
+        const currentIds = new Set(
+            (dirtyEchartsConfig?.series || []).map((s) => getSeriesId(s)),
+        );
+        const staleKeys = Object.keys(dirtyMetadata).filter(
+            (key) => !currentIds.has(key),
+        );
+        if (staleKeys.length === 0) return;
+        setDirtyMetadata((prev) => {
+            if (!prev) return prev;
+            const next = { ...prev };
+            for (const key of staleKeys) {
+                delete next[key];
+            }
+            return next;
+        });
+    }, [dirtyEchartsConfig?.series, dirtyMetadata]);
+
+    // Trim the yAxis array when the number of y-fields shrinks, and reset
+    // out-of-range yAxisIndex values on series.  Without this, removing a
+    // metric leaves a stale yAxis[1] entry behind, and any series still
+    // pointing at index 1 render against an orphaned axis.
+    useEffect(() => {
+        const yFieldCount = Math.max(1, dirtyLayout?.yField?.length ?? 1);
+        setDirtyEchartsConfig((prev) => {
+            if (!prev) return prev;
+            const prevYAxis = prev.yAxis || [];
+            const needsTrim = prevYAxis.length > yFieldCount;
+            const needsSeriesReset = (prev.series || []).some(
+                (s) => (s.yAxisIndex ?? 0) >= yFieldCount,
+            );
+            if (!needsTrim && !needsSeriesReset) return prev;
+            return {
+                ...prev,
+                ...(needsTrim && {
+                    yAxis: prevYAxis.slice(0, yFieldCount),
+                }),
+                ...(needsSeriesReset && {
+                    series: prev.series?.map((s) =>
+                        (s.yAxisIndex ?? 0) >= yFieldCount
+                            ? { ...s, yAxisIndex: 0 }
+                            : s,
+                    ),
+                }),
+            };
+        });
+    }, [dirtyLayout?.yField]);
+
+    // Strip the inline `color` property from any series whose y-field is no
+    // longer part of the chart.  The colour was set for a previous metric
+    // and carrying it forward would produce wrong colours if the metric
+    // gets re-added later (the stale colour would look "baked in").
+    useEffect(() => {
+        const activeYFields = new Set(dirtyLayout?.yField || []);
+        setDirtyEchartsConfig((prev) => {
+            if (!prev?.series) return prev;
+            const changed = prev.series.some(
+                (s) =>
+                    s.color !== undefined &&
+                    !activeYFields.has(s.encode.yRef.field),
+            );
+            if (!changed) return prev;
+            return {
+                ...prev,
+                series: prev.series.map((s) =>
+                    !activeYFields.has(s.encode.yRef.field)
+                        ? { ...s, color: undefined }
+                        : s,
+                ),
+            };
+        });
+    }, [dirtyLayout?.yField, dirtyEchartsConfig?.series]);
 
     const { dirtyChartType } = useMemo(() => {
         const firstSeriesType =

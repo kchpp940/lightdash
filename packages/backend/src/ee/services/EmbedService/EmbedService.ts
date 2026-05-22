@@ -5,7 +5,6 @@ import {
     ApiExecuteAsyncDashboardChartQueryResults,
     ApiExecuteAsyncDashboardSqlChartQueryResults,
     ApiSqlChart,
-    addDashboardFiltersToMetricQuery,
     AppliedDashboardFiltersResult,
     applyDashboardFiltersToMetricQuery,
     CalculateSubtotalsFromQuery,
@@ -47,6 +46,7 @@ import {
     isExploreError,
     isFilterableDimension,
     isFilterInteractivityEnabled,
+    isFilterLockedOnTab,
     isParameterInteractivityEnabled,
     MetricQuery,
     NotFoundError,
@@ -995,46 +995,11 @@ export class EmbedService extends BaseService {
         tileUuid: string,
         metricQuery: MetricQuery,
         dashboardFilters?: DashboardFilters,
-    ): Promise<DashboardFilters> {
-        // Resolve which filters to use as the source of truth:
-        //  - If the caller supplied runtime dashboardFilters (e.g. the user's
-        //    current selections on an embedded dashboard), use those.
-        //  - Otherwise fall back to the dashboard's saved filters.
-        const baseFilters: DashboardFilters =
-            dashboardFilters &&
-            isFilterInteractivityEnabled(account.access.filtering)
-                ? dashboardFilters
-                : dashboard.filters;
-
-        // Strip any overrides that target filters locked on the tile's tab.
-        // Locked filters come from the saved dashboard definition and always
-        // take precedence over the user-supplied overrides.
-        const tile = dashboard.tiles.find((t) => t.uuid === tileUuid);
-        const tileTabUuid = tile?.tabUuid ?? undefined;
-        const hasTabs = (dashboard.tabs?.length ?? 0) > 0;
-
-        const { filters: safeFilters, droppedCount } =
-            stripOverridesForLockedFiltersOnTab(
-                dashboard.filters,
-                baseFilters,
-                tileTabUuid,
-                hasTabs,
-            );
-
-        if (droppedCount > 0) {
-            this.logger.debug(
-                `Stripped ${droppedCount} embed filter override(s) targeting filters locked on tab ${tileTabUuid} (dashboard ${dashboard.uuid})`,
-            );
-        }
-
-        // Unified entry point: run tile-target overrides, field-id matching,
-        // and disabled-filter dropping through the shared resolver so the
-        // resolved filters are consistent with every other dashboard query
-        // path (preview, CSV export, scheduler, regular dashboard view).
+    ) {
         const result: AppliedDashboardFiltersResult =
             applyDashboardFiltersToMetricQuery({
                 metricQuery,
-                dashboardFilters: safeFilters,
+                dashboardFilters: dashboard.filters,
                 explore,
                 tileUuid,
             });
@@ -1051,7 +1016,54 @@ export class EmbedService extends BaseService {
             );
         }
 
-        return result.appliedFilters;
+        let appliedDashboardFilters = result.appliedFilters;
+
+        // Look up which tab this tile belongs to so we can evaluate lock state
+        // for the right tab. Tiles created before tabs may have null/undefined.
+        const tile = dashboard.tiles.find((t) => t.uuid === tileUuid);
+        const tileTabUuid = tile?.tabUuid ?? undefined;
+        const hasTabs = (dashboard.tabs?.length ?? 0) > 0;
+
+        if (
+            dashboardFilters &&
+            isFilterInteractivityEnabled(account.access.filtering)
+        ) {
+            const { filters: safeOverrides, droppedCount } =
+                stripOverridesForLockedFiltersOnTab(
+                    dashboard.filters,
+                    dashboardFilters,
+                    tileTabUuid,
+                    hasTabs,
+                );
+
+            if (droppedCount > 0) {
+                this.logger.debug(
+                    `Stripped ${droppedCount} embed filter override(s) targeting filters locked on tab ${tileTabUuid} (dashboard ${dashboard.uuid})`,
+                );
+            }
+
+            const lockedDimensions = dashboard.filters.dimensions.filter(
+                (rule) => isFilterLockedOnTab(rule, tileTabUuid, hasTabs),
+            );
+            const lockedMetrics = dashboard.filters.metrics.filter((rule) =>
+                isFilterLockedOnTab(rule, tileTabUuid, hasTabs),
+            );
+            const lockedTableCalculations =
+                dashboard.filters.tableCalculations.filter((rule) =>
+                    isFilterLockedOnTab(rule, tileTabUuid, hasTabs),
+                );
+
+            return {
+                dimensions: [...lockedDimensions, ...safeOverrides.dimensions],
+                metrics: [...lockedMetrics, ...safeOverrides.metrics],
+                tableCalculations: [
+                    ...lockedTableCalculations,
+                    ...safeOverrides.tableCalculations,
+                ],
+            };
+        }
+
+        return appliedDashboardFilters;
     }
 
     async executeAsyncDashboardTileQuery({
@@ -1407,21 +1419,27 @@ export class EmbedService extends BaseService {
                   }
                 : chart.metricQuery;
 
-        // `appliedDashboardFilters` has already been run through the shared
-        // resolver (tile-target overrides, field-id matching, locked-filter
-        // stripping) inside `_getAppliedDashboardFilters`. Merge them into the
-        // metric query directly to avoid running the resolver twice and to
-        // ensure the resulting filters are identical to what the dashboard
-        // preview, CSV export and scheduler paths produce.
-        const metricQueryWithFilters: MetricQuery =
-            addDashboardFiltersToMetricQuery(
-                metricQueryWithDashboardSorts,
-                appliedDashboardFilters,
+        const result: AppliedDashboardFiltersResult =
+            applyDashboardFiltersToMetricQuery({
+                metricQuery: metricQueryWithDashboardSorts,
+                dashboardFilters: appliedDashboardFilters,
                 explore,
+            });
+
+        if (result.rejectedFilters.length > 0) {
+            this.logger.debug(
+                `Dashboard filters rejected for embed tile ${tileUuid}: ${JSON.stringify(
+                    result.rejectedFilters.map((r) => ({
+                        filterId: r.filter.id,
+                        reason: r.reason,
+                        details: r.details,
+                    })),
+                )}`,
             );
+        }
 
         const metricQueryWithDashboardOverrides: MetricQuery = {
-            ...metricQueryWithFilters,
+            ...result.metricQuery,
         };
 
         const externalId = account.user.id;
@@ -1607,22 +1625,30 @@ export class EmbedService extends BaseService {
             chart.metricQuery,
             dashboardFilters,
         );
-        // `appliedDashboardFilters` has already been run through the shared
-        // resolver inside `_getAppliedDashboardFilters`. Merge them directly so
-        // the resulting metric query is consistent with the dashboard preview,
-        // CSV export and scheduler paths.
-        const metricQueryWithFilters: MetricQuery =
-            addDashboardFiltersToMetricQuery(
-                chart.metricQuery,
-                appliedDashboardFilters,
+        const result: AppliedDashboardFiltersResult =
+            applyDashboardFiltersToMetricQuery({
+                metricQuery: chart.metricQuery,
+                dashboardFilters: appliedDashboardFilters,
                 explore,
+            });
+
+        if (result.rejectedFilters.length > 0) {
+            this.logger.debug(
+                `Dashboard filters rejected for embed tile ${tile.uuid}: ${JSON.stringify(
+                    result.rejectedFilters.map((r) => ({
+                        filterId: r.filter.id,
+                        reason: r.reason,
+                        details: r.details,
+                    })),
+                )}`,
             );
+        }
 
         return {
             dashboardUuid,
             chart,
             explore,
-            metricQuery: metricQueryWithFilters,
+            metricQuery: result.metricQuery,
         };
     }
 
