@@ -1,7 +1,8 @@
 import {
     CartesianChartDataModel,
     ChartKind,
-    isVizCartesianChartConfig,
+    isVizBarChartConfig,
+    isVizLineChartConfig,
     isVizPieChartConfig,
     isVizTableConfig,
     PieChartDataModel,
@@ -51,33 +52,54 @@ export const getChartConfigAndOptions = (
                 type: chartType,
                 options: tableChartDataModel.getResultOptions(),
                 config: tableChartDataModel.mergeConfig(chartType),
-                errors: undefined,
+                errors: undefined, // TODO: Implement error tracking for table viz
             } as const;
         case ChartKind.VERTICAL_BAR:
-        case ChartKind.LINE:
-            if (
-                currentVizConfig &&
-                !isVizCartesianChartConfig(currentVizConfig)
-            ) {
-                throw new Error('Invalid config for cartesian chart');
+            if (currentVizConfig && !isVizBarChartConfig(currentVizConfig)) {
+                throw new Error('Invalid config for bar chart');
             }
 
-            const cartesianChartModel = new CartesianChartDataModel({
+            const barChartModel = new CartesianChartDataModel({
                 resultsRunner,
                 fieldConfig: currentVizConfig?.fieldConfig,
                 type: chartType,
             });
 
-            const cartesianConfig = cartesianChartModel.mergeConfig(
+            const barConfig = barChartModel.mergeConfig(
                 chartType,
                 currentVizConfig,
             );
 
             return {
                 type: chartType,
-                options: cartesianChartModel.getChartOptions(),
-                config: cartesianConfig,
-                errors: cartesianChartModel.getConfigErrors(
+                options: barChartModel.getChartOptions(),
+                config: barConfig,
+                errors: barChartModel.getConfigErrors(
+                    currentVizConfig?.fieldConfig,
+                ),
+            } as const;
+
+        case ChartKind.LINE:
+            if (currentVizConfig && !isVizLineChartConfig(currentVizConfig)) {
+                throw new Error('Invalid config for line chart');
+            }
+
+            const lineChartModel = new CartesianChartDataModel({
+                resultsRunner,
+                fieldConfig: currentVizConfig?.fieldConfig,
+                type: chartType,
+            });
+
+            const lineConfig = lineChartModel.mergeConfig(
+                chartType,
+                currentVizConfig,
+            );
+
+            return {
+                type: chartType,
+                options: lineChartModel.getChartOptions(),
+                config: lineConfig,
+                errors: lineChartModel.getConfigErrors(
                     currentVizConfig?.fieldConfig,
                 ),
             } as const;

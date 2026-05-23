@@ -1,6 +1,7 @@
 import { ChartKind, type VizColumn } from '@lightdash/common';
 import { Stack, Tabs } from '@mantine-8/core';
-import { cartesianChartConfigSlice } from '../store/cartesianChartBaseSlice';
+import { barChartConfigSlice } from '../store/barChartSlice';
+import { lineChartConfigSlice } from '../store/lineChartSlice';
 import { CartesianChartDisplayConfig } from './CartesianChartDisplayConfig';
 import { CartesianChartFieldConfiguration } from './CartesianChartFieldConfiguration';
 import { CartesianChartSeries } from './CartesianChartSeries';
@@ -12,7 +13,16 @@ export const CartesianChartConfig = ({
     selectedChartType: ChartKind;
     columns: VizColumn[];
 }) => {
-    const actions = cartesianChartConfigSlice.actions;
+    const actions =
+        selectedChartType === ChartKind.LINE
+            ? lineChartConfigSlice.actions
+            : selectedChartType === ChartKind.VERTICAL_BAR
+              ? barChartConfigSlice.actions
+              : null;
+
+    if (!actions) {
+        return null;
+    }
 
     return (
         <Stack gap="xs" mb="lg">

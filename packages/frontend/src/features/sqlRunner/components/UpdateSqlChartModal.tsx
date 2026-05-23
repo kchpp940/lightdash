@@ -1,38 +1,23 @@
-import type { Space, SpaceSummary, SqlChart } from '@lightdash/common';
-import { Button, Stack, Textarea, TextInput } from '@mantine-8/core';
-import { useForm, zodResolver } from '@mantine/form';
-import { IconChartBar, IconPlus } from '@tabler/icons-react';
-import { useEffect, useMemo, type FC } from 'react';
-import { z } from 'zod';
-import MantineIcon from '../../../components/common/MantineIcon';
+import type { SqlChart } from '@lightdash/common';
+import { Button } from '@mantine-8/core';
+import { IconChartBar } from '@tabler/icons-react';
+import { useCallback, useEffect, useMemo, type FC } from 'react';
 import MantineModal, {
     type MantineModalProps,
-} from '../../../components/common/MantineModal';
-import SaveToSpaceForm from '../../../components/common/modal/ChartCreateModal/SaveToSpaceForm';
-import { saveToSpaceSchema } from '../../../components/common/modal/ChartCreateModal/types';
-import { useModalSteps } from '../../../hooks/useModalSteps';
-import { useSpaceManagement } from '../../../hooks/useSpaceManagement';
-import { useSpaceSummaries } from '../../../hooks/useSpaces';
+} from '../../../../components/common/MantineModal';
 import {
-    useSavedSqlChart,
-    useUpdateSqlChartMutation,
-} from '../hooks/useSavedSqlCharts';
-import { useAppDispatch, useAppSelector } from '../store/hooks';
-import { setSavedChartData } from '../store/sqlRunnerSlice';
-
-enum ModalStep {
-    InitialInfo = 'initialInfo',
-    SelectDestination = 'selectDestination',
-}
-
-const updateSqlChartSchema = z
-    .object({
-        name: z.string().min(1),
-        description: z.string().nullable(),
-    })
-    .merge(saveToSpaceSchema);
-
-type FormValues = z.infer<typeof updateSqlChartSchema>;
+    SqlChartModalBody,
+    SqlChartNewSpaceButton,
+    useSqlChartModalLayout,
+    type SqlChartModalStep,
+} from './SqlChartModalLayout';
+import {
+    resolveSqlChartSpaceUuid,
+} from '../../hooks/useSqlChartSave';
+import { sqlRunnerChartState } from '../../utils/sqlRunnerChartUtils';
+import { useSavedSqlChart, useUpdateSqlChartMutation } from '../../hooks/useSavedSqlCharts';
+import { useAppDispatch, useAppSelector } from '../../store/hooks';
+import { setSavedChartData } from '../../store/sqlRunnerSlice';
 
 type Props = Pick<MantineModalProps, 'opened' | 'onClose'> & {
     projectUuid: string;
@@ -55,46 +40,48 @@ export const UpdateSqlChartModal: FC<Props> = ({
     const savedSqlChart = useAppSelector(
         (state) => state.sqlRunner.savedSqlChart,
     );
-    const {
-        data,
-        isLoading: isChartLoading,
-        isSuccess: isChartSuccess,
-    } = useSavedSqlChart({
-        projectUuid,
-        uuid: savedSqlUuid,
-    });
 
-    const { data: spaces = [], isLoading: isSpacesLoading } = useSpaceSummaries(
-        projectUuid,
-        true,
+    const { data, isLoading: isChartLoading, isSuccess: isChartSuccess } =
+        useSavedSqlChart({
+            projectUuid,
+            uuid: savedSqlUuid,
+        });
+
+    const initialValues = useMemo(
+        () =>
+            data
+                ? {
+                      name: data.name,
+                      description: data.description,
+                      spaceUuid: data.space.uuid,
+                  }
+                : undefined,
+        [data],
     );
 
-    const spaceManagement = useSpaceManagement({
+    const {
+        form,
+        modalSteps,
+        spaceManagement,
+        spaces,
+        isLoadingSpace,
+        shouldShowNewSpaceButton,
+        isFormReadyToSave,
+        openCreateSpaceForm,
+    } = useSqlChartModalLayout<SqlChartModalStep>({
         projectUuid,
-        defaultSpaceUuid: data?.space.uuid,
-    });
-
-    const { isCreatingNewSpace, openCreateSpaceForm } = spaceManagement;
-
-    const form = useForm<FormValues>({
-        initialValues: {
-            name: '',
-            description: null,
-            spaceUuid: null,
-            newSpaceName: null,
-        },
-        validate: zodResolver(updateSqlChartSchema),
-    });
-
-    const modalSteps = useModalSteps<ModalStep>(ModalStep.InitialInfo, {
-        validators: {
-            [ModalStep.InitialInfo]: () => !!form.values.name,
+        initialStep: 'initialInfo',
+        initialValues,
+        stepValidators: {
+            initialInfo: () => !!form.values.name,
         },
     });
 
+    const { handleCreateNewSpace } = spaceManagement;
     const { mutateAsync: updateChart, isLoading: isSavingChart } =
         useUpdateSqlChartMutation(projectUuid, savedSqlUuid, slug);
 
+    // Pre-fill the form from the saved chart once the query succeeds.
     useEffect(() => {
         if (isChartSuccess && data) {
             const values = {
@@ -103,103 +90,88 @@ export const UpdateSqlChartModal: FC<Props> = ({
                 spaceUuid: data.space.uuid,
                 newSpaceName: null,
             };
-
             form.setValues(values);
             form.resetDirty(values);
         }
-        // form can't be a dependency because it will cause infinite loop
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [data, isChartSuccess]);
+    }, [data, form, isChartSuccess]);
 
-    const handleOnSubmit = form.onSubmit(
-        async ({ name, description, spaceUuid, newSpaceName }) => {
-            let newSpace = newSpaceName
-                ? await spaceManagement.handleCreateNewSpace({
-                      inheritParentPermissions: false,
-                  })
-                : undefined;
-
-            await updateChart({
-                unversionedData: {
-                    name,
-                    description: description ?? null,
-                    spaceUuid: newSpace?.uuid || spaceUuid || spaces[0]?.uuid,
-                },
+    const handleOnSubmit = useCallback(
+        form.onSubmit(async (values) => {
+            if (spaces.length === 0) return;
+            const spaceUuid = await resolveSqlChartSpaceUuid({
+                newSpaceName: values.newSpaceName,
+                spaceUuid: values.spaceUuid,
+                spaces,
+                handleCreateNewSpace,
             });
-            const newSavedSqlChart = { ...savedSqlChart };
-            newSavedSqlChart.name = name;
-            newSavedSqlChart.description = description;
-            if (newSpace?.uuid || spaceUuid !== savedSqlChart?.space.uuid) {
-                // only when space is updated
-                let updatedSpace: Space | SpaceSummary;
-                if (newSpace?.uuid) {
-                    updatedSpace = newSpace;
-                } else {
-                    updatedSpace = spaces.find(
-                        (space) => space.uuid === spaceUuid,
-                    )!;
-                }
+            await updateChart(
+                sqlRunnerChartState.buildUpdatePayload({
+                    name: values.name,
+                    description: values.description ?? null,
+                    spaceUuid,
+                }),
+            );
+
+            const newSavedSqlChart = { ...savedSqlChart } as SqlChart;
+            newSavedSqlChart.name = values.name;
+            newSavedSqlChart.description = values.description ?? null;
+            if (spaceUuid !== savedSqlChart?.space.uuid) {
+                const updatedSpace = spaces.find(
+                    (space) => space.uuid === spaceUuid,
+                )!;
                 newSavedSqlChart.space = {
                     name: updatedSpace.name,
                     userAccess:
                         'userAccess' in updatedSpace
                             ? updatedSpace.userAccess
-                            : savedSqlChart?.space.userAccess, // keep the userAccess same as before if newSpace is created
+                            : savedSqlChart?.space.userAccess,
                     uuid: updatedSpace.uuid,
                 };
             }
-            dispatch(setSavedChartData(newSavedSqlChart as SqlChart));
-            modalSteps.goToStep(ModalStep.InitialInfo);
+            dispatch(setSavedChartData(newSavedSqlChart));
+            modalSteps.goToStep('initialInfo');
             onSuccess();
-        },
-    );
-
-    const handleNextStep = () => {
-        modalSteps.goToStep(ModalStep.SelectDestination);
-    };
-
-    const handleBack = () => {
-        modalSteps.goToStep(ModalStep.InitialInfo);
-    };
-
-    const shouldShowNewSpaceButton = useMemo(
-        () =>
-            modalSteps.currentStep === ModalStep.SelectDestination &&
-            !isCreatingNewSpace,
-        [modalSteps.currentStep, isCreatingNewSpace],
-    );
-
-    const isFormReadyToSave = useMemo(
-        () =>
-            modalSteps.currentStep === ModalStep.SelectDestination &&
-            form.values.name &&
-            (form.values.newSpaceName || form.values.spaceUuid),
+        }),
         [
-            modalSteps.currentStep,
-            form.values.name,
-            form.values.newSpaceName,
-            form.values.spaceUuid,
+            spaces,
+            handleCreateNewSpace,
+            updateChart,
+            savedSqlChart,
+            dispatch,
+            modalSteps,
+            onSuccess,
+            form,
         ],
     );
 
     const isLoading =
         isSavingChart ||
         isChartLoading ||
-        isSpacesLoading ||
-        spaceManagement.createSpaceMutation.isLoading;
+        isLoadingSpace ||
+        !!spaceManagement.createSpaceMutation.isLoading;
+
+    const selectedSpaceName = spaces.find(
+        (space) => space.uuid === form.values.spaceUuid,
+    )?.name;
 
     const renderActions = () => {
-        if (modalSteps.currentStep === ModalStep.InitialInfo) {
+        const currentStep = modalSteps.currentStep;
+        if (currentStep === 'initialInfo') {
             return (
-                <Button onClick={handleNextStep} disabled={!form.values.name}>
+                <Button
+                    onClick={() => modalSteps.goToStep('selectDestination')}
+                    disabled={!form.values.name}
+                >
                     Next
                 </Button>
             );
         }
-
         return (
             <>
-                <Button onClick={handleBack} variant="outline">
+                <Button
+                    onClick={() => modalSteps.goToStep('initialInfo')}
+                    variant="outline"
+                >
                     Back
                 </Button>
                 <Button
@@ -214,21 +186,16 @@ export const UpdateSqlChartModal: FC<Props> = ({
         );
     };
 
-    const renderLeftActions = () => {
-        if (shouldShowNewSpaceButton) {
-            return (
-                <Button
-                    variant="subtle"
-                    size="xs"
-                    leftSection={<MantineIcon icon={IconPlus} />}
-                    onClick={openCreateSpaceForm}
-                >
-                    New Space
-                </Button>
-            );
-        }
-        return null;
-    };
+    const renderLeftActions = () => (
+        <SqlChartNewSpaceButton
+            shouldShowNewSpaceButton={shouldShowNewSpaceButton}
+            openCreateSpaceForm={openCreateSpaceForm}
+        />
+    );
+
+    // Silence unused-var warnings on types re-exported for documentation.
+    void Space;
+    void SpaceSummary;
 
     return (
         <MantineModal
@@ -239,37 +206,17 @@ export const UpdateSqlChartModal: FC<Props> = ({
             leftActions={renderLeftActions()}
             actions={renderActions()}
         >
-            <form id={UPDATE_CHART_FORM_ID} onSubmit={handleOnSubmit}>
-                {modalSteps.currentStep === ModalStep.InitialInfo && (
-                    <Stack gap="xs">
-                        <TextInput
-                            label="Chart name"
-                            placeholder="eg. How many weekly active users do we have?"
-                            required
-                            {...form.getInputProps('name')}
-                        />
-                        <Textarea
-                            label="Description"
-                            {...form.getInputProps('description')}
-                        />
-                    </Stack>
-                )}
-
-                {modalSteps.currentStep === ModalStep.SelectDestination && (
-                    <SaveToSpaceForm
-                        form={form}
-                        spaces={spaces}
-                        projectUuid={projectUuid}
-                        isLoading={isLoading}
-                        spaceManagement={spaceManagement}
-                        selectedSpaceName={
-                            spaces.find(
-                                (space) => space.uuid === form.values.spaceUuid,
-                            )?.name
-                        }
-                    />
-                )}
-            </form>
+            <SqlChartModalBody
+                formId={UPDATE_CHART_FORM_ID}
+                form={form}
+                spaces={spaces}
+                projectUuid={projectUuid}
+                spaceManagement={spaceManagement}
+                onSubmit={handleOnSubmit}
+                currentStep={modalSteps.currentStep}
+                selectedSpaceName={selectedSpaceName}
+                isLoading={isLoading}
+            />
         </MantineModal>
     );
 };

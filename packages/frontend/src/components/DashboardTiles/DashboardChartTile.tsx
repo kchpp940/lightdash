@@ -1,5 +1,6 @@
 import { subject } from '@casl/ability';
 import {
+    CartesianSeriesType,
     ChartType,
     createDashboardFilterRuleFromField,
     DashboardTileTypes,
@@ -96,7 +97,11 @@ import { DashboardTileComments } from '../../features/comments';
 import { FilterDashboardTo } from '../../features/dashboardFilters/FilterDashboardTo';
 import { DateZoomInfoOnTile } from '../../features/dateZoom';
 import { ExportToGoogleSheet } from '../../features/export';
-import { generateExpectedSeries } from '../../hooks/cartesianChartConfig/normalizeCartesianChartConfig';
+import {
+    getExpectedSeriesMap,
+    isPivotSeriesOrderDeterminedByQuery,
+    mergeExistingAndExpectedSeries,
+} from '../../hooks/cartesianChartConfig/utils';
 import { useDashboardChartDownload } from '../../hooks/dashboard/useDashboardChartDownload';
 import {
     useDashboardChartReadyQuery,
@@ -206,17 +211,36 @@ const computeDashboardChartSeries = (
         isCartesianChartConfig(chart.chartConfig.config) &&
         isCompleteLayout(chart.chartConfig.config.layout)
     ) {
-        const result = generateExpectedSeries({
-            layout: chart.chartConfig.config.layout,
-            echartsConfig: chart.chartConfig.config.eChartsConfig,
-            resultsData: resultData,
-            pivotKeys: validPivotDimensions,
-            isStacked: false,
+        const firstSerie = chart.chartConfig.config.eChartsConfig.series?.[0];
+
+        const expectedSeriesMap = getExpectedSeriesMap({
+            defaultSmooth: firstSerie?.smooth,
+            defaultShowSymbol: firstSerie?.showSymbol,
+            defaultAreaStyle: firstSerie?.areaStyle,
+            defaultCartesianType: CartesianSeriesType.BAR,
             availableDimensions: chart.metricQuery.dimensions,
+            isStacked: false,
+            pivotKeys: validPivotDimensions,
+            resultsData: resultData,
+            xField: chart.chartConfig.config.layout.xField,
+            yFields: chart.chartConfig.config.layout.yField,
+            defaultLabel: firstSerie?.label,
+            defaultStackLabel: firstSerie?.stackLabel,
             itemsMap,
             columnLimit: chart.chartConfig.config.columnLimit,
         });
-        return (result?.series ?? []).filter((s) => !s.isFilteredOut);
+        const sortedByPivot = isPivotSeriesOrderDeterminedByQuery(
+            validPivotDimensions,
+            chart.chartConfig.config.layout.yField,
+            chart.metricQuery.sorts,
+        );
+
+        const newSeries = mergeExistingAndExpectedSeries({
+            expectedSeriesMap,
+            existingSeries: chart.chartConfig.config.eChartsConfig.series || [],
+            sortedByPivot,
+        });
+        return newSeries.filter((s) => !s.isFilteredOut);
     }
     return [];
 };

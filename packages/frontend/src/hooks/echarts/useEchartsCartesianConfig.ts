@@ -94,10 +94,6 @@ import { sanitizeEchartsFontFamily } from '../../utils/sanitizeEchartsFontFamily
 import { sliceRows } from '../../utils/sliceRows';
 import { EMPTY_X_AXIS } from '../cartesianChartConfig/useCartesianChartConfig';
 import {
-    extractTooltipParams,
-    extractComparisonMetadata,
-} from '../cartesianChartConfig/normalizeCartesianChartConfig';
-import {
     getPivotedDataFromPivotDetails,
     getPlottedData,
     type RowKeyMap,
@@ -2470,23 +2466,15 @@ const useEchartsCartesianConfig = (
         [resolvedTimezone, validCartesianConfig, itemsMap],
     );
 
-    const tooltipParams = useMemo(() => {
-        if (!isCartesianVisualizationConfig(visualizationConfig)) return;
-        return extractTooltipParams(validCartesianConfig);
-    }, [visualizationConfig, validCartesianConfig]);
-
     const tooltipConfig = useMemo(() => {
-        return tooltipParams?.tooltip;
-    }, [tooltipParams]);
+        if (!isCartesianVisualizationConfig(visualizationConfig)) return;
+        return visualizationConfig.chartConfig.tooltip;
+    }, [visualizationConfig]);
 
     const tooltipSortConfig = useMemo(() => {
-        return tooltipParams?.tooltipSort;
-    }, [tooltipParams]);
-
-    const comparisonMetadata = useMemo(() => {
         if (!isCartesianVisualizationConfig(visualizationConfig)) return;
-        return extractComparisonMetadata(validCartesianConfig);
-    }, [visualizationConfig, validCartesianConfig]);
+        return visualizationConfig.chartConfig.tooltipSort;
+    }, [visualizationConfig]);
 
     const [pivotedKeys, nonPivotedKeys] = useMemo(() => {
         if (

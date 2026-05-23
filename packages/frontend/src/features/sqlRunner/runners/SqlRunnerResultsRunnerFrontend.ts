@@ -1,37 +1,15 @@
 import {
-    assertUnreachable,
-    DimensionType,
-    FieldType,
     QueryExecutionContext,
-    SqlRunnerFieldType,
     type ParametersValuesMap,
     type PivotChartData,
     type RawResultRow,
     type ResultColumns,
-    type SqlRunnerField,
     type VizColumn,
     type VizSortBy,
 } from '@lightdash/common';
 import { BaseResultsRunner } from '../../queryRunner/BaseResultsRunner';
 import { getPivotQueryFunctionForSqlQuery } from '../../queryRunner/sqlRunnerPivotQueries';
-
-const getSqlRunnerFieldTypeFromDimensionType = (
-    type: DimensionType,
-): SqlRunnerFieldType => {
-    switch (type) {
-        case DimensionType.STRING:
-            return SqlRunnerFieldType.STRING;
-        case DimensionType.NUMBER:
-            return SqlRunnerFieldType.NUMBER;
-        case DimensionType.BOOLEAN:
-            return SqlRunnerFieldType.BOOLEAN;
-        case DimensionType.DATE:
-        case DimensionType.TIMESTAMP:
-            return SqlRunnerFieldType.TIME;
-        default:
-            return assertUnreachable(type, `Unknown field type: ${type}`);
-    }
-};
+import { buildSqlRunnerFields } from '../utils/sqlRunnerChartUtils';
 
 export class SqlRunnerResultsRunnerFrontend extends BaseResultsRunner {
     constructor({
@@ -51,18 +29,7 @@ export class SqlRunnerResultsRunnerFrontend extends BaseResultsRunner {
         sortBy?: VizSortBy[];
         parameters: ParametersValuesMap;
     }) {
-        const fields: SqlRunnerField[] = columns.map((column) => ({
-            kind: FieldType.DIMENSION,
-            name: column.reference,
-            type: getSqlRunnerFieldTypeFromDimensionType(
-                column.type || DimensionType.STRING,
-            ),
-            visible: true,
-            label: column.reference,
-            // TODO: why are these required?
-            availableGranularities: [],
-            availableOperators: [],
-        }));
+        const fields = buildSqlRunnerFields(columns);
         super({
             fields,
             rows,
@@ -88,20 +55,7 @@ export class SqlChartResultsRunner extends BaseResultsRunner {
         pivotChartData: PivotChartData;
         originalColumns: ResultColumns;
     }) {
-        const fields: SqlRunnerField[] = Object.values(originalColumns).map(
-            (column) => ({
-                kind: FieldType.DIMENSION,
-                name: column.reference,
-                type: getSqlRunnerFieldTypeFromDimensionType(
-                    column.type || DimensionType.STRING,
-                ),
-                visible: true,
-                label: column.reference,
-                // TODO: why are these required?
-                availableGranularities: [],
-                availableOperators: [],
-            }),
-        );
+        const fields = buildSqlRunnerFields(Object.values(originalColumns));
         super({
             fields,
             rows: pivotChartData.results,

@@ -6,7 +6,6 @@ import {
     MAX_SAFE_INTEGER,
     type VizTableConfig,
     type VizTableHeaderSortConfig,
-    formatSql,
 } from '@lightdash/common';
 import {
     ActionIcon,
@@ -73,14 +72,11 @@ import {
     selectParameterValues,
     selectProjectUuid,
     selectQueryUuid,
-    selectResultsTableConfig,
     selectSavedSqlChart,
     selectSql,
     selectSqlQueryResults,
-    selectSqlRunnerResultsRunner,
     setActiveEditorTab,
     setEditorHighlightError,
-    setSql,
     setSqlLimit,
     updateParameterValue,
 } from '../store/sqlRunnerSlice';
@@ -90,6 +86,8 @@ import ResultsDownloadButton from './Download/ResultsDownloadButton';
 import { SqlEditor } from './SqlEditor';
 import { SqlEditorPreferencesPopover } from './SqlEditorPreferencesPopover';
 import { SqlQueryHistory } from './SqlQueryHistory';
+import { useSqlChartFormatting } from '../hooks/useSqlChartFormatting';
+import { useSqlRunnerResults } from '../hooks/useSqlRunnerResults';
 
 export const ContentPanel: FC = () => {
     // State we need from redux
@@ -101,7 +99,6 @@ export const ContentPanel: FC = () => {
     const selectedChartType = useAppSelector(selectActiveChartType);
     const activeEditorTab = useAppSelector(selectActiveEditorTab);
     const limit = useAppSelector(selectLimit);
-    const resultsTableConfig = useAppSelector(selectResultsTableConfig);
     const isLoadingSqlQuery = useAppSelector(
         (state) => state.sqlRunner.queryIsLoading,
     );
@@ -222,11 +219,6 @@ export const ContentPanel: FC = () => {
         }
     }, [queryError, showToastError]);
 
-    const handleFormatSql = useCallback(() => {
-        if (!sql) return;
-        dispatch(setSql(formatSql(sql, warehouseConnectionType)));
-    }, [sql, warehouseConnectionType, dispatch]);
-
     // Run query on cmd + enter
     useHotkeys([
         ['mod + enter', () => handleRunQuery, { preventDefault: true }],
@@ -312,9 +304,9 @@ export const ContentPanel: FC = () => {
         [activeEditorTab],
     );
 
-    const resultsRunner = useAppSelector((state) =>
-        selectSqlRunnerResultsRunner(state),
-    );
+    // The results runner + default table config are derived via a dedicated hook
+    // so the component stays agnostic about how the runner is wired.
+    const { resultsRunner, hasResults } = useSqlRunnerResults();
 
     const pivotedChartInfo = useAppSelector((state) =>
         selectPivotChartDataByKind(state, selectedChartType),
@@ -343,11 +335,13 @@ export const ContentPanel: FC = () => {
         return health.data?.query.defaultLimit ?? DEFAULT_SQL_LIMIT;
     }, [health]);
 
-    useEffect(() => {
-        if (!limit) {
-            dispatch(setSqlLimit(defaultQueryLimit));
-        }
-    }, [defaultQueryLimit, dispatch, limit]);
+    // Formatting + default limit resolution are delegated to a dedicated hook so
+    // the component stays focused on layout and the "how to format SQL" /
+    // "what to do with formatted SQL" concerns remain separate.
+    const { handleFormatSql } = useSqlChartFormatting({
+        warehouseConnectionType,
+        defaultQueryLimit,
+    });
 
     const [activeEchartsInstance, setActiveEchartsInstance] =
         useState<EChartsInstance>();

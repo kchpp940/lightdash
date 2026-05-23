@@ -8,7 +8,6 @@ import {
     type VizColumn,
     type VizSortBy,
     type VizTableColumnsConfig,
-    type VizTableConfig,
     type WarehouseTypes,
     formatSql,
 } from '@lightdash/common';
@@ -16,7 +15,10 @@ import type { PayloadAction, SerializedError } from '@reduxjs/toolkit';
 import { createSlice } from '@reduxjs/toolkit';
 import { createSelector } from 'reselect';
 import { type MonacoHighlightChar } from '../components/SqlEditor';
-import { SqlRunnerResultsRunnerFrontend } from '../runners/SqlRunnerResultsRunnerFrontend';
+import {
+    buildSqlRunnerResultsRunner,
+    buildSqlRunnerTableConfig,
+} from '../utils/sqlRunnerChartUtils';
 import { createHistoryReducer, withHistory, type WithHistory } from './history';
 import { prepareAndFetchChartData, runSqlQuery } from './thunks';
 
@@ -352,27 +354,13 @@ export const sqlRunnerSlice = createSlice({
                 }
 
                 state.sqlColumns = action.payload.columns;
-                // Set the initial results table config
-                const columns = Object.keys(action.payload.results[0]).reduce<
-                    VizTableConfig['columns']
-                >(
-                    (acc, key) => ({
-                        ...acc,
-                        [key]: {
-                            visible: true,
-                            reference: key,
-                            label: key,
-                            frozen: true,
-                            order: undefined,
-                        },
-                    }),
-                    {},
-                );
-                // Set static results table
-                // TODO: should this be in a separate slice?
-                state.resultsTableConfig = {
-                    columns,
-                };
+                // Set the initial results table config using the shared pure
+                // function so default column visibility/order remains
+                // consistent with other surfaces that render the raw results.
+                state.resultsTableConfig = buildSqlRunnerTableConfig({
+                    rows: action.payload.results,
+                    columns: action.payload.columns,
+                });
 
                 if (!!state.sql) {
                     sqlHistoryReducer.addToHistory(state.successfulSqlQueries, {
@@ -468,15 +456,34 @@ export const selectSqlRunnerResultsRunner = createSelector(
         (_state, sortBy?: VizSortBy[]) => sortBy,
         selectParameterValues,
     ],
-    (columns, rows, projectUuid, limit, sql, sortBy, parameterValues) => {
-        return new SqlRunnerResultsRunnerFrontend({
+    (columns, rows, projectUuid, limit, sql, sortBy, parameterValues) =>
+        buildSqlRunnerResultsRunner({
             columns: columns || [],
             rows: rows || [],
             projectUuid,
             limit,
             sql,
             sortBy,
-            parameters: parameterValues,
-        });
-    },
+            parameterValues,
+        }),
+);
+
+/**
+ * Derives the effective {@link VizTableColumnsConfig} from the current
+ * slice state. Falls back to a default derived from the latest `rows` when
+ * the user has not yet customized any columns, which means both the results
+ * tab and saved-chart restore can reach the same helper.
+ */
+export const selectSqlRunnerTableConfig = createSelector(
+    [
+        sqlRunnerSlice.selectors.selectResultsTableConfig,
+        sqlRunnerSlice.selectors.selectRows,
+        sqlRunnerSlice.selectors.selectColumns,
+    ],
+    (resultsTableConfig, rows, columns) =>
+        resultsTableConfig ??
+        buildSqlRunnerTableConfig({
+            rows: rows || [],
+            columns,
+        }),
 );

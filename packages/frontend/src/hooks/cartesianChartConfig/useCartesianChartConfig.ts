@@ -1,82 +1,43 @@
 import {
+    assertUnreachable,
     CartesianSeriesType,
     FeatureFlags,
     getSeriesId,
+    isCompleteEchartsConfig,
+    isCompleteLayout,
     isNumericItem,
     StackType,
     XAxisSort,
+    XAxisSortType,
     type CartesianChart,
     type CompleteCartesianChartLayout,
     type ConditionalFormattingConfig,
     type EchartsGrid,
     type EchartsLegend,
     type ItemsMap,
+    type MarkLineData,
     type MetricQuery,
     type RowLimit,
     type Series,
     type SeriesMetadata,
     type TableCalculationMetadata,
     type TooltipSortBy,
+    type XAxis,
 } from '@lightdash/common';
+import { produce } from 'immer';
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { type ReferenceLineField } from '../../components/common/ReferenceLine';
+import {
+    getMarkLineAxis,
+    type ReferenceLineField,
+} from '../../components/common/ReferenceLine';
 import type { InfiniteQueryResults } from '../useQueryResults';
 import { useServerFeatureFlag } from '../useServerOrClientFeatureFlag';
 import {
-    addSeriesToLayout,
-    removeSeriesFromState,
-    setFlipAxisInLayout,
-    setLegendInConfig,
-    setGridInConfig,
-    setXAxisNameInConfig,
-    setYAxisNameInConfig,
-    setYAxisMinInConfig,
-    setYAxisMaxInConfig,
-    setXAxisMinInConfig,
-    setXAxisMinOffsetInConfig,
-    setXAxisMaxInConfig,
-    setXAxisMaxOffsetInConfig,
-    setXFieldInLayout,
-    setShowGridXInLayout,
-    setShowGridYInLayout,
-    setShowXAxisInLayout,
-    setShowYAxisInLayout,
-    setShowLeftYAxisInLayout,
-    setShowRightYAxisInLayout,
-    setShowAxisTicksInConfig,
-    setConnectNullsInLayout,
-    setColorByCategoryInLayout,
-    setCategoryColorOverrideInLayout,
-    setAllCategoryColorOverridesInLayout,
-    setAxisLabelFontSizeInConfig,
-    setAxisTitleFontSizeInConfig,
-    setXAxisSortInConfig,
-    setXAxisLabelRotationInConfig,
-    setScrollableChartInConfig,
-    setTypeInState,
-    setStackingInState,
-    replaceSeriesInConfig,
-    updateAllGroupedSeriesInConfig,
-    updateSingleSeriesInConfig,
-    updateYFieldInLayout,
-    setTooltipInConfig,
-    setTooltipSortInConfig,
-} from './cartesianChartConfigReducers';
-import {
-    EMPTY_CARTESIAN_CHART_CONFIG,
-    cleanupColorByCategory,
-    generateExpectedSeries,
-    getChartTypeFromConfig,
-    hasCustomColorsStackingInConfig,
-    normalizeCartesianChartConfig,
-    updateConditionalFormattingTargets,
-    performComprehensiveCleanup,
-    normalizeTooltipState,
-    normalizeComparisonConfig,
-    cleanupStaleComparisonSeries,
-    type MetricComparisonConfig,
-} from './normalizeCartesianChartConfig';
-import { sortDimensions } from './utils';
+    getExpectedSeriesMap,
+    isPivotSeriesOrderDeterminedByQuery,
+    mergeExistingAndExpectedSeries,
+    sortDimensions,
+} from './utils';
 
 export const EMPTY_X_AXIS = 'empty_x_axis';
 
@@ -105,7 +66,119 @@ type Args = {
     cartesianType: CartesianTypeOptions | undefined;
     colorPalette: string[];
     tableCalculationsMetadata?: TableCalculationMetadata[];
-    metricComparison?: MetricComparisonConfig;
+};
+
+const applyReferenceLines = (
+    series: Series[],
+    dirtyLayout: Partial<Partial<CompleteCartesianChartLayout>> | undefined,
+    referenceLines: ReferenceLineField[],
+): Series[] => {
+    // Track which reference lines have been applied to visible series
+    let appliedReferenceLines: string[] = [];
+
+    return series.map((serie) => {
+        // If series is filtered out or hidden, ensure it has no markLine
+        // but DON'T mark the reference line as applied so another visible series can pick it up
+        if (serie.isFilteredOut || serie.hidden) {
+            return { ...serie, markLine: undefined };
+        }
+
+        const referenceLinesForSerie = referenceLines.filter(
+            (referenceLine) => {
+                if (referenceLine.fieldId === undefined) return false;
+                if (appliedReferenceLines.includes(referenceLine.fieldId))
+                    return false;
+                return (
+                    referenceLine.fieldId === serie.encode?.xRef.field ||
+                    referenceLine.fieldId === serie.encode?.yRef.field
+                );
+            },
+        );
+
+        if (referenceLinesForSerie.length === 0)
+            return { ...serie, markLine: undefined };
+
+        const markLineData: MarkLineData[] = referenceLinesForSerie.map(
+            (line) => {
+                if (line.fieldId === undefined) return line.data;
+                const value = line.data.xAxis || line.data.yAxis;
+                if (value === undefined) return line.data;
+                appliedReferenceLines.push(line.fieldId);
+
+                const axis = getMarkLineAxis(
+                    dirtyLayout?.xField,
+                    dirtyLayout?.flipAxes || false,
+                    line.fieldId,
+                );
+
+                return {
+                    ...line.data,
+                    xAxis: undefined,
+                    yAxis: undefined,
+                    [axis]: value,
+                };
+            },
+        );
+
+        return {
+            ...serie,
+            markLine: {
+                symbol: 'none',
+                lineStyle: {
+                    color: '#000',
+                    width: 3,
+                    type: 'solid',
+                },
+                data: markLineData,
+            },
+        };
+    });
+};
+
+function getXAxisSortConfig(
+    sort: XAxisSort,
+): Pick<XAxis, 'inverse' | 'sortType'> {
+    switch (sort) {
+        case XAxisSort.DEFAULT:
+            return {
+                inverse: false,
+                sortType: XAxisSortType.DEFAULT,
+            };
+        case XAxisSort.DEFAULT_REVERSED:
+            return {
+                inverse: true,
+                sortType: XAxisSortType.DEFAULT,
+            };
+        case XAxisSort.ASCENDING:
+            return {
+                inverse: false,
+                sortType: XAxisSortType.CATEGORY,
+            };
+        case XAxisSort.DESCENDING:
+            return {
+                inverse: true,
+                sortType: XAxisSortType.CATEGORY,
+            };
+        case XAxisSort.BAR_TOTALS_ASCENDING:
+            return {
+                inverse: false,
+                sortType: XAxisSortType.BAR_TOTALS,
+            };
+        case XAxisSort.BAR_TOTALS_DESCENDING:
+            return {
+                inverse: true,
+                sortType: XAxisSortType.BAR_TOTALS,
+            };
+        default:
+            return assertUnreachable(sort, `Invalid sort ${sort}`);
+    }
+}
+
+export const EMPTY_CARTESIAN_CHART_CONFIG: CartesianChart = {
+    layout: {},
+    eChartsConfig: {
+        showAxisTicks: false, // New charts default to hiding tick lines
+    },
 };
 
 const useCartesianChartConfig = ({
@@ -118,7 +191,6 @@ const useCartesianChartConfig = ({
     stacking,
     cartesianType,
     tableCalculationsMetadata,
-    metricComparison,
 }: Args) => {
     const [columnLimit, setColumnLimit] = useState<number | undefined>(
         initialChartConfig?.columnLimit,
@@ -163,151 +235,245 @@ const useCartesianChartConfig = ({
         initialChartConfig?.rowLimit,
     );
 
-    const setLegend = useCallback(
-        (legend: EchartsLegend) =>
-            setDirtyEchartsConfig((prev) => setLegendInConfig(prev, legend)),
-        [],
-    );
+    const setLegend = useCallback((legend: EchartsLegend) => {
+        const removePropertiesWithAuto = Object.entries(
+            legend,
+        ).reduce<EchartsLegend>((acc, [key, value]) => {
+            if (value === 'auto') return acc;
+            return { ...acc, [key]: value };
+        }, {});
 
-    const setGrid = useCallback(
-        (grid: EchartsGrid) =>
-            setDirtyEchartsConfig((prev) => setGridInConfig(prev, grid)),
-        [],
-    );
+        setDirtyEchartsConfig((prevState) => {
+            return {
+                ...prevState,
+                legend: removePropertiesWithAuto,
+            };
+        });
+    }, []);
 
-    const setXAxisName = useCallback(
-        (name: string) =>
-            setDirtyEchartsConfig((prev) => setXAxisNameInConfig(prev, name)),
-        [],
-    );
+    const setGrid = useCallback((grid: EchartsGrid) => {
+        setDirtyEchartsConfig((prevState) => {
+            return {
+                ...prevState,
+                grid,
+            };
+        });
+    }, []);
 
-    const setYAxisName = useCallback(
-        (index: number, name: string) =>
-            setDirtyEchartsConfig((prev) =>
-                setYAxisNameInConfig(prev, index, name),
-            ),
-        [],
-    );
+    const setXAxisName = useCallback((name: string) => {
+        setDirtyEchartsConfig((prevState) => {
+            const [firstAxis, ...axes] = prevState?.xAxis || [];
+            return {
+                ...prevState,
+                xAxis: [{ ...firstAxis, name }, ...axes],
+            };
+        });
+    }, []);
+
+    const setYAxisName = useCallback((index: number, name: string) => {
+        setDirtyEchartsConfig((prevState) => {
+            return {
+                ...prevState,
+                yAxis: [
+                    prevState?.yAxis?.[0] || {},
+                    prevState?.yAxis?.[1] || {},
+                ].map((axis, axisIndex) =>
+                    axisIndex === index ? { ...axis, name } : axis,
+                ),
+            };
+        });
+    }, []);
 
     const setYMinValue = useCallback(
-        (index: number, value: string | undefined) =>
-            setDirtyEchartsConfig((prev) =>
-                setYAxisMinInConfig(prev, index, value),
-            ),
+        (index: number, value: string | undefined) => {
+            setDirtyEchartsConfig((prevState) => {
+                return {
+                    ...prevState,
+                    yAxis: [
+                        prevState?.yAxis?.[0] || {},
+                        prevState?.yAxis?.[1] || {},
+                    ].map((axis, axisIndex) =>
+                        axisIndex === index ? { ...axis, min: value } : axis,
+                    ),
+                };
+            });
+        },
         [],
     );
 
     const setYMaxValue = useCallback(
-        (index: number, value: string | undefined) =>
-            setDirtyEchartsConfig((prev) =>
-                setYAxisMaxInConfig(prev, index, value),
-            ),
+        (index: number, value: string | undefined) => {
+            setDirtyEchartsConfig((prevState) => {
+                return {
+                    ...prevState,
+                    yAxis: [
+                        prevState?.yAxis?.[0] || {},
+                        prevState?.yAxis?.[1] || {},
+                    ].map((axis, axisIndex) =>
+                        axisIndex === index ? { ...axis, max: value } : axis,
+                    ),
+                };
+            });
+        },
         [],
     );
 
     const setXMinValue = useCallback(
-        (index: number, value: string | undefined) =>
-            setDirtyEchartsConfig((prev) =>
-                setXAxisMinInConfig(prev, index, value),
-            ),
+        (index: number, value: string | undefined) => {
+            setDirtyEchartsConfig((prevState) => {
+                return {
+                    ...prevState,
+                    xAxis: [
+                        prevState?.xAxis?.[0] || {},
+                        prevState?.xAxis?.[1] || {},
+                    ].map((axis, axisIndex) =>
+                        axisIndex === index ? { ...axis, min: value } : axis,
+                    ),
+                };
+            });
+        },
         [],
     );
 
     const setXMinOffsetValue = useCallback(
-        (index: number, value: string | undefined) =>
-            setDirtyEchartsConfig((prev) =>
-                setXAxisMinOffsetInConfig(prev, index, value),
-            ),
+        (index: number, value: string | undefined) => {
+            setDirtyEchartsConfig((prevState) => {
+                return {
+                    ...prevState,
+                    xAxis: [
+                        prevState?.xAxis?.[0] || {},
+                        prevState?.xAxis?.[1] || {},
+                    ].map((axis, axisIndex) =>
+                        axisIndex === index
+                            ? { ...axis, minOffset: value }
+                            : axis,
+                    ),
+                };
+            });
+        },
         [],
     );
 
     const setXMaxValue = useCallback(
-        (index: number, value: string | undefined) =>
-            setDirtyEchartsConfig((prev) =>
-                setXAxisMaxInConfig(prev, index, value),
-            ),
+        (index: number, value: string | undefined) => {
+            setDirtyEchartsConfig((prevState) => {
+                return {
+                    ...prevState,
+                    xAxis: [
+                        prevState?.xAxis?.[0] || {},
+                        prevState?.xAxis?.[1] || {},
+                    ].map((axis, axisIndex) =>
+                        axisIndex === index ? { ...axis, max: value } : axis,
+                    ),
+                };
+            });
+        },
         [],
     );
 
     const setXMaxOffsetValue = useCallback(
-        (index: number, value: string | undefined) =>
-            setDirtyEchartsConfig((prev) =>
-                setXAxisMaxOffsetInConfig(prev, index, value),
-            ),
+        (index: number, value: string | undefined) => {
+            setDirtyEchartsConfig((prevState) => {
+                return {
+                    ...prevState,
+                    xAxis: [
+                        prevState?.xAxis?.[0] || {},
+                        prevState?.xAxis?.[1] || {},
+                    ].map((axis, axisIndex) =>
+                        axisIndex === index
+                            ? { ...axis, maxOffset: value }
+                            : axis,
+                    ),
+                };
+            });
+        },
         [],
     );
 
-    const setXField = useCallback(
-        (xField: string | undefined) =>
-            setDirtyLayout((prev) => setXFieldInLayout(prev, xField)),
-        [],
-    );
+    const setXField = useCallback((xField: string | undefined) => {
+        setDirtyLayout((prev) => ({
+            ...prev,
+            xField,
+        }));
+    }, []);
 
-    const setShowGridX = useCallback(
-        (show: boolean) =>
-            setDirtyLayout((prev) => setShowGridXInLayout(prev, show)),
-        [],
-    );
-    const setShowGridY = useCallback(
-        (show: boolean) =>
-            setDirtyLayout((prev) => setShowGridYInLayout(prev, show)),
-        [],
-    );
-    const setShowXAxis = useCallback(
-        (hide: boolean) =>
-            setDirtyLayout((prev) => setShowXAxisInLayout(prev, hide)),
-        [],
-    );
-    const setShowYAxis = useCallback(
-        (hide: boolean) =>
-            setDirtyLayout((prev) => setShowYAxisInLayout(prev, hide)),
-        [],
-    );
-    const setShowLeftYAxis = useCallback(
-        (show: boolean) =>
-            setDirtyLayout((prev) => setShowLeftYAxisInLayout(prev, show)),
-        [],
-    );
-    const setShowRightYAxis = useCallback(
-        (show: boolean) =>
-            setDirtyLayout((prev) => setShowRightYAxisInLayout(prev, show)),
-        [],
-    );
-    const setShowAxisTicks = useCallback(
-        (show: boolean) =>
-            setDirtyEchartsConfig((prev) =>
-                setShowAxisTicksInConfig(prev, show),
-            ),
-        [],
-    );
+    const setShowGridX = useCallback((show: boolean) => {
+        setDirtyLayout((prev) => ({
+            ...prev,
+            showGridX: show,
+        }));
+    }, []);
+    const setShowGridY = useCallback((show: boolean) => {
+        setDirtyLayout((prev) => ({
+            ...prev,
+            showGridY: show,
+        }));
+    }, []);
+    const setShowXAxis = useCallback((hide: boolean) => {
+        setDirtyLayout((prev) => ({
+            ...prev,
+            showXAxis: hide,
+        }));
+    }, []);
+    const setShowYAxis = useCallback((hide: boolean) => {
+        setDirtyLayout((prev) => ({
+            ...prev,
+            showYAxis: hide,
+        }));
+    }, []);
+    const setShowLeftYAxis = useCallback((show: boolean) => {
+        setDirtyLayout((prev) => ({
+            ...prev,
+            showLeftYAxis: show,
+        }));
+    }, []);
+    const setShowRightYAxis = useCallback((show: boolean) => {
+        setDirtyLayout((prev) => ({
+            ...prev,
+            showRightYAxis: show,
+        }));
+    }, []);
+    const setShowAxisTicks = useCallback((show: boolean) => {
+        setDirtyEchartsConfig((prev) => ({
+            ...prev,
+            showAxisTicks: show,
+        }));
+    }, []);
 
-    const setConnectNulls = useCallback(
-        (connect: boolean) =>
-            setDirtyLayout((prev) => setConnectNullsInLayout(prev, connect)),
-        [],
-    );
+    const setConnectNulls = useCallback((connect: boolean) => {
+        setDirtyLayout((prev) => ({
+            ...prev,
+            connectNulls: connect,
+        }));
+    }, []);
 
-    const setColorByCategory = useCallback(
-        (enabled: boolean) =>
-            setDirtyLayout((prev) =>
-                setColorByCategoryInLayout(prev, enabled),
-            ),
-        [],
-    );
+    const setColorByCategory = useCallback((enabled: boolean) => {
+        setDirtyLayout((prev) => ({
+            ...prev,
+            colorByCategory: enabled,
+        }));
+    }, []);
 
     const setCategoryColorOverride = useCallback(
-        (categoryValue: string, color: string) =>
-            setDirtyLayout((prev) =>
-                setCategoryColorOverrideInLayout(prev, categoryValue, color),
-            ),
+        (categoryValue: string, color: string) => {
+            setDirtyLayout((prev) => ({
+                ...prev,
+                categoryColorOverrides: {
+                    ...prev?.categoryColorOverrides,
+                    [categoryValue]: color,
+                },
+            }));
+        },
         [],
     );
 
     const setAllCategoryColorOverrides = useCallback(
-        (overrides: Record<string, string>) =>
-            setDirtyLayout((prev) =>
-                setAllCategoryColorOverridesInLayout(prev, overrides),
-            ),
+        (overrides: Record<string, string>) => {
+            setDirtyLayout((prev) => ({
+                ...prev,
+                categoryColorOverrides: overrides,
+            }));
+        },
         [],
     );
 
@@ -325,81 +491,130 @@ const useCartesianChartConfig = ({
         [],
     );
 
-    const setAxisLabelFontSize = useCallback(
-        (fontSize: number | undefined) =>
-            setDirtyEchartsConfig((prev) =>
-                setAxisLabelFontSizeInConfig(prev, fontSize),
-            ),
-        [],
-    );
+    const setAxisLabelFontSize = useCallback((fontSize: number | undefined) => {
+        setDirtyEchartsConfig((prev) => ({
+            ...prev,
+            axisLabelFontSize: fontSize,
+        }));
+    }, []);
 
-    const setAxisTitleFontSize = useCallback(
-        (fontSize: number | undefined) =>
-            setDirtyEchartsConfig((prev) =>
-                setAxisTitleFontSizeInConfig(prev, fontSize),
-            ),
-        [],
-    );
+    const setAxisTitleFontSize = useCallback((fontSize: number | undefined) => {
+        setDirtyEchartsConfig((prev) => ({
+            ...prev,
+            axisTitleFontSize: fontSize,
+        }));
+    }, []);
 
-    const setXAxisSort = useCallback(
-        (sort: XAxisSort) =>
-            setDirtyEchartsConfig((prev) => setXAxisSortInConfig(prev, sort)),
-        [],
-    );
-    const setXAxisLabelRotation = useCallback(
-        (rotation: number) =>
-            setDirtyEchartsConfig((prev) =>
-                setXAxisLabelRotationInConfig(prev, rotation),
-            ),
-        [],
-    );
-    const setScrollableChart = useCallback(
-        (enableDataZoom: boolean) =>
-            setDirtyEchartsConfig((prev) =>
-                setScrollableChartInConfig(prev, enableDataZoom),
-            ),
-        [],
-    );
+    const setXAxisSort = useCallback((sort: XAxisSort) => {
+        setDirtyEchartsConfig((prevState) => {
+            const [firstAxis, ...axes] = prevState?.xAxis || [];
+            const { inverse, sortType } = getXAxisSortConfig(sort);
+            return {
+                ...prevState,
+                xAxis: [{ ...firstAxis, inverse, sortType }, ...axes],
+            };
+        });
+    }, []);
+    const setXAxisLabelRotation = useCallback((rotation: number) => {
+        setDirtyEchartsConfig((prevState) => {
+            const [firstAxis, ...axes] = prevState?.xAxis || [];
+            return {
+                ...prevState,
+                xAxis: [{ ...firstAxis, rotate: rotation }, ...axes],
+            };
+        });
+    }, []);
+    const setScrollableChart = useCallback((enableDataZoom: boolean) => {
+        setDirtyEchartsConfig((prevState) => {
+            const [firstAxis, ...axes] = prevState?.xAxis || [];
+            return {
+                ...prevState,
+                xAxis: [{ ...firstAxis, enableDataZoom }, ...axes],
+            };
+        });
+    }, []);
     const addSingleSeries = useCallback((yField: string) => {
-        const { layout, clearConditionalFormattings } =
-            addSeriesToLayout(dirtyLayout, yField);
-        setDirtyLayout(layout);
-        if (clearConditionalFormattings) {
-            setConditionalFormattings((prev) => (prev.length > 0 ? [] : prev));
-        }
-    }, [dirtyLayout]);
+        setDirtyLayout((prev) => ({
+            ...prev,
+            yField: [...(prev?.yField || []), yField],
+            // Color by category only works for single-series; clear when adding another
+            ...((prev?.yField?.length ?? 0) >= 1 && {
+                colorByCategory: undefined,
+                categoryColorOverrides: undefined,
+            }),
+        }));
+        setConditionalFormattings((prev) => (prev.length > 0 ? [] : prev));
+    }, []);
 
     const removeSingleSeries = useCallback((index: number) => {
-        const { echartsConfig, layout } = removeSeriesFromState(
-            dirtyEchartsConfig,
-            dirtyLayout,
-            index,
-        );
-        setDirtyEchartsConfig(echartsConfig);
-        setDirtyLayout(layout);
-    }, [dirtyEchartsConfig, dirtyLayout]);
+        setDirtyEchartsConfig((prev) => {
+            /**
+             * Clean up any color data assigned to this series, to prevent confusing
+             * behaviors around reordering and deleting/re-adding series.
+             */
+            if (prev?.series && prev.series[index]) {
+                const newSeries = [...prev.series];
+                newSeries[index] = {
+                    ...newSeries[index],
+                    color: undefined,
+                };
 
-    const updateYField = useCallback(
-        (index: number, fieldId: string) =>
-            setDirtyLayout((prev) =>
-                updateYFieldInLayout(prev, index, fieldId),
-            ),
-        [],
-    );
+                return {
+                    ...prev,
+                    series: newSeries,
+                };
+            }
+
+            return prev;
+        });
+        setDirtyLayout((prev) => ({
+            ...prev,
+            yField: prev?.yField
+                ? [
+                      ...prev.yField.slice(0, index),
+                      ...prev.yField.slice(index + 1),
+                  ]
+                : [],
+        }));
+    }, []);
+
+    const updateYField = useCallback((index: number, fieldId: string) => {
+        setDirtyLayout((prev) => ({
+            ...prev,
+            yField: prev?.yField?.map((field, i) => {
+                return i === index ? fieldId : field;
+            }),
+        }));
+    }, []);
 
     const setType = useCallback(
         (type: Series['type'], flipAxes: boolean, hasAreaStyle: boolean) => {
-            const { layout, echartsConfig } = setTypeInState(
-                dirtyLayout,
-                dirtyEchartsConfig,
-                type,
+            setDirtyLayout((prev) => ({
+                ...prev,
                 flipAxes,
-                hasAreaStyle,
+            }));
+            setDirtyEchartsConfig(
+                (prevState) =>
+                    prevState && {
+                        ...prevState,
+                        series: prevState?.series?.map((series) => ({
+                            ...series,
+                            type,
+                            areaStyle: hasAreaStyle ? {} : undefined,
+                        })),
+                        xAxis: prevState?.xAxis?.map((axis) => ({
+                            ...axis,
+                            // If the chart is not a bar chart, and the xAxis is sorted by bar totals, set the sort type to default ( bar totals are not applied to non-bar charts )
+                            sortType:
+                                type !== CartesianSeriesType.BAR &&
+                                axis.sortType === XAxisSortType.BAR_TOTALS
+                                    ? XAxisSortType.DEFAULT
+                                    : axis.sortType,
+                        })),
+                    },
             );
-            setDirtyLayout(layout);
-            setDirtyEchartsConfig(echartsConfig);
         },
-        [dirtyLayout, dirtyEchartsConfig],
+        [],
     );
 
     useEffect(() => {
@@ -412,24 +627,40 @@ const useCartesianChartConfig = ({
         }
     }, [cartesianType, setType]);
 
-    const setFlipAxis = useCallback(
-        (flipAxes: boolean) =>
-            setDirtyLayout((prev) => setFlipAxisInLayout(prev, flipAxes)),
-        [],
-    );
+    const setFlipAxis = useCallback((flipAxes: boolean) => {
+        setDirtyLayout((prev) => ({
+            ...prev,
+            flipAxes,
+        }));
+    }, []);
 
     const updateAllGroupedSeries = useCallback(
         (fieldKey: string, updateSeries: Partial<Series>) =>
-            setDirtyEchartsConfig((prev) =>
-                updateAllGroupedSeriesInConfig(prev, fieldKey, updateSeries),
+            setDirtyEchartsConfig(
+                produce((draft) => {
+                    if (!draft) return;
+
+                    draft.series = draft.series?.map((series) =>
+                        series.encode.yRef.field === fieldKey
+                            ? { ...series, ...updateSeries }
+                            : series,
+                    );
+                }),
             ),
         [],
     );
 
     const updateSingleSeries = useCallback((updatedSeries: Series) => {
-        setDirtyEchartsConfig((prev) =>
-            updateSingleSeriesInConfig(prev, updatedSeries, getSeriesId),
-        );
+        setDirtyEchartsConfig((prev) => {
+            return {
+                ...prev,
+                series: (prev?.series || []).map((currentSeries) =>
+                    getSeriesId(currentSeries) === getSeriesId(updatedSeries)
+                        ? { ...currentSeries, ...updatedSeries }
+                        : currentSeries,
+                ),
+            };
+        });
     }, []);
 
     const getSingleSeries = useCallback(
@@ -441,18 +672,62 @@ const useCartesianChartConfig = ({
     );
 
     const updateSeries = useCallback((series: Series[]) => {
-        setDirtyEchartsConfig((prev) => replaceSeriesInConfig(prev, series));
+        setDirtyEchartsConfig((prev) => {
+            if (prev) {
+                return {
+                    ...prev,
+                    series,
+                };
+            }
+            return prev;
+        });
     }, []);
 
     const setStacking = useCallback(
         (stack: boolean | StackType) => {
-            const { isStacked: newIsStacked, layout, echartsConfig } =
-                setStackingInState(dirtyLayout, dirtyEchartsConfig, stack, pivotKeys);
-            setIsStacked(newIsStacked);
-            setDirtyLayout(layout);
-            setDirtyEchartsConfig(echartsConfig);
+            const yFields = dirtyLayout?.yField || [];
+            const isPivoted = pivotKeys && pivotKeys.length > 0;
+
+            // Convert StackType to boolean for isStacked state
+            const stackBoolean =
+                stack === StackType.NORMAL ||
+                stack === StackType.PERCENT ||
+                stack === true;
+
+            setIsStacked(stackBoolean);
+
+            // Store the stack type in the layout
+            setDirtyLayout((prev) => ({
+                ...prev,
+                stack:
+                    stack === true
+                        ? StackType.NORMAL
+                        : stack === false
+                          ? StackType.NONE
+                          : stack,
+            }));
+
+            setDirtyEchartsConfig(
+                produce((draft) => {
+                    if (!draft) return;
+                    draft.series = draft.series?.map((series) => {
+                        const { field } = series.encode.yRef;
+                        if (yFields.includes(field)) {
+                            return {
+                                ...series,
+                                stack: stackBoolean
+                                    ? isPivoted
+                                        ? field
+                                        : 'stack-all-series'
+                                    : undefined,
+                            };
+                        }
+                        return series;
+                    });
+                }),
+            );
         },
-        [dirtyLayout, dirtyEchartsConfig, pivotKeys],
+        [dirtyLayout?.yField, pivotKeys],
     );
 
     useEffect(() => {
@@ -788,20 +1063,12 @@ const useCartesianChartConfig = ({
         selectedReferenceLines,
     );
 
-    const setTooltip = useCallback(
-        (tooltip: string | undefined) => {
-            setDirtyEchartsConfig((prev) =>
-                setTooltipInConfig(prev, tooltip));
-        },
-        [],
+    const [tooltip, setTooltip] = useState<string | undefined>(
+        dirtyEchartsConfig?.tooltip,
     );
 
-    const setTooltipSort = useCallback(
-        (tooltipSort: TooltipSortBy | undefined) => {
-            setDirtyEchartsConfig((prev) =>
-                setTooltipSortInConfig(prev, tooltipSort));
-        },
-        [],
+    const [tooltipSort, setTooltipSort] = useState<TooltipSortBy | undefined>(
+        dirtyEchartsConfig?.tooltipSort,
     );
 
     // Track series hidden states to trigger reference line redistribution
@@ -817,28 +1084,64 @@ const useCartesianChartConfig = ({
 
     // Generate expected series
     useEffect(() => {
-        const result = generateExpectedSeries({
-            layout: dirtyLayout,
-            echartsConfig: dirtyEchartsConfig,
-            resultsData,
-            pivotKeys,
-            isStacked,
-            availableDimensions,
-            itemsMap,
-            columnLimit,
-            referenceLines,
-        });
-        if (result !== undefined) {
-            const { series: newSeries, shouldClearConditionalFormattings } = result;
-            setDirtyEchartsConfig((prev) => ({
-                ...prev,
-                series: newSeries,
-            }));
-            if (shouldClearConditionalFormattings) {
-                setConditionalFormattings((prev) =>
-                    prev.length > 0 ? [] : prev,
+        if (isCompleteLayout(dirtyLayout) && resultsData?.hasFetchedAllRows) {
+            setDirtyEchartsConfig((prev) => {
+                const defaultCartesianType =
+                    prev?.series?.[0]?.type || CartesianSeriesType.BAR;
+                const defaultAreaStyle =
+                    defaultCartesianType === CartesianSeriesType.LINE
+                        ? prev?.series?.[0]?.areaStyle
+                        : undefined;
+                const defaultSmooth = prev?.series?.[0]?.smooth;
+                const defaultLabel = prev?.series?.[0]?.label;
+                const defaultStackLabel = prev?.series?.[0]?.stackLabel;
+
+                const defaultShowSymbol = prev?.series?.[0]?.showSymbol;
+                const expectedSeriesMap = getExpectedSeriesMap({
+                    defaultSmooth,
+                    defaultShowSymbol,
+                    defaultAreaStyle,
+                    defaultCartesianType,
+                    availableDimensions,
+                    isStacked,
+                    pivotKeys,
+                    resultsData,
+                    xField: dirtyLayout.xField,
+                    yFields: dirtyLayout.yField,
+                    defaultLabel,
+                    defaultStackLabel,
+                    itemsMap,
+                    columnLimit,
+                });
+                const sortedByPivot = isPivotSeriesOrderDeterminedByQuery(
+                    pivotKeys,
+                    dirtyLayout.yField,
+                    resultsData?.metricQuery?.sorts,
                 );
-            }
+
+                const newSeries = mergeExistingAndExpectedSeries({
+                    expectedSeriesMap,
+                    existingSeries: prev?.series || [],
+                    sortedByPivot,
+                });
+
+                const seriesWithReferenceLines = applyReferenceLines(
+                    newSeries,
+                    dirtyLayout,
+                    referenceLines,
+                );
+
+                return {
+                    ...prev,
+                    series: seriesWithReferenceLines.map((serie) => ({
+                        ...serie,
+                        // NOTE: Addresses old chart configs where yAxisIndex was not set
+                        ...(!serie.yAxisIndex && {
+                            yAxisIndex: 0,
+                        }),
+                    })),
+                };
+            });
         }
     }, [
         dirtyLayout,
@@ -848,20 +1151,31 @@ const useCartesianChartConfig = ({
         isStacked,
         referenceLines,
         itemsMap,
-        seriesHiddenStatesKey,
+        seriesHiddenStatesKey, // Re-run when series hidden states change
         columnLimit,
-        dirtyEchartsConfig,
     ]);
 
-    const dirtyChartType = useMemo(
-        () => getChartTypeFromConfig(dirtyEchartsConfig),
-        [dirtyEchartsConfig],
-    );
+    const { dirtyChartType } = useMemo(() => {
+        const firstSeriesType =
+            dirtyEchartsConfig?.series?.[0]?.type || CartesianSeriesType.BAR;
+        const firstSeriesAreaStyle = dirtyEchartsConfig?.series?.[0]?.areaStyle;
+        return {
+            dirtyChartType:
+                firstSeriesType === CartesianSeriesType.LINE &&
+                firstSeriesAreaStyle
+                    ? CartesianSeriesType.AREA
+                    : firstSeriesType,
+        };
+    }, [dirtyEchartsConfig]);
 
     const hasCustomColorsStacking = useMemo(
         () =>
-            hasCustomColorsStackingInConfig(dirtyLayout, dirtyEchartsConfig),
-        [dirtyEchartsConfig, dirtyLayout],
+            dirtyEchartsConfig?.series?.some((series) =>
+                Boolean(series.stack),
+            ) ||
+            (dirtyLayout?.stack !== undefined &&
+                dirtyLayout.stack !== StackType.NONE),
+        [dirtyEchartsConfig?.series, dirtyLayout?.stack],
     );
 
     const isCustomColorsEligible = useMemo(
@@ -881,16 +1195,6 @@ const useCartesianChartConfig = ({
     useEffect(() => {
         if (isCustomColorsEligible) return;
 
-        const cleanedLayout = cleanupColorByCategory(
-            dirtyLayout,
-            dirtyLayout?.yField?.length ?? 0,
-            pivotKeys?.length ?? 0,
-            dirtyChartType,
-            hasCustomColorsStacking,
-        );
-        if (cleanedLayout !== dirtyLayout) {
-            setDirtyLayout(cleanedLayout);
-        }
         if (
             !dirtyLayout?.colorByCategory &&
             !dirtyLayout?.categoryColorOverrides &&
@@ -898,14 +1202,17 @@ const useCartesianChartConfig = ({
         ) {
             return;
         }
+
+        setDirtyLayout((prev) => ({
+            ...prev,
+            colorByCategory: undefined,
+            categoryColorOverrides: undefined,
+        }));
         setConditionalFormattings([]);
     }, [
         isCustomColorsEligible,
-        dirtyLayout,
-        dirtyChartType,
-        pivotKeys?.length,
-        dirtyLayout?.yField?.length,
-        hasCustomColorsStacking,
+        dirtyLayout?.colorByCategory,
+        dirtyLayout?.categoryColorOverrides,
         conditionalFormattings,
     ]);
 
@@ -919,68 +1226,51 @@ const useCartesianChartConfig = ({
             return;
         }
 
-        const updated = updateConditionalFormattingTargets(
-            conditionalFormattings,
-            targetFieldId,
+        const hasOutdatedTargets = conditionalFormattings.some(
+            (config) => config.target?.fieldId !== targetFieldId,
         );
-        if (updated !== conditionalFormattings) {
-            setConditionalFormattings(updated);
-        }
-    }, [
-        isCustomColorsEligible,
-        dirtyLayout?.yField,
-        conditionalFormattings,
-    ]);
 
-    const validConfig: CartesianChart = useMemo(
-        () => {
-            const tooltipState = normalizeTooltipState(
-                dirtyEchartsConfig,
-                dirtyEchartsConfig?.tooltip,
-                dirtyEchartsConfig?.tooltipSort,
-            );
+        if (!hasOutdatedTargets) return;
 
-            let normalizedEchartsConfig = dirtyEchartsConfig;
-            let normalizedLayout = dirtyLayout;
+        setConditionalFormattings((prev) =>
+            prev.map((config) => ({
+                ...config,
+                target: { fieldId: targetFieldId },
+            })),
+        );
+    }, [isCustomColorsEligible, dirtyLayout?.yField, conditionalFormattings]);
 
-            if (metricComparison) {
-                const normalized = normalizeComparisonConfig(
-                    dirtyEchartsConfig,
-                    dirtyLayout,
-                    metricComparison,
-                );
-                normalizedLayout = normalized.layout;
-                normalizedEchartsConfig = normalized.echartsConfig;
-            }
-
-            normalizedEchartsConfig = cleanupStaleComparisonSeries(
-                normalizedEchartsConfig,
-                normalizedLayout,
-                metricComparison,
-            );
-
-            return normalizeCartesianChartConfig({
-                layout: normalizedLayout,
-                echartsConfig: normalizedEchartsConfig,
-                metadata: dirtyMetadata,
-                conditionalFormattings,
-                rowLimit,
-                columnLimit,
-                tooltip: tooltipState.tooltip,
-                tooltipSort: tooltipState.tooltipSort,
-                metricComparison,
-            });
-        },
-        [
-            dirtyLayout,
-            dirtyEchartsConfig,
+    const validConfig: CartesianChart = useMemo(() => {
+        // Always use the dirtyLayout and dirtyEchartsConfig when possible, fallback to the empty config if not complete.
+        return {
+            layout: isCompleteLayout(dirtyLayout)
+                ? dirtyLayout
+                : EMPTY_CARTESIAN_CHART_CONFIG.layout,
+            eChartsConfig: isCompleteEchartsConfig(dirtyEchartsConfig)
+                ? {
+                      ...dirtyEchartsConfig,
+                      series: dirtyEchartsConfig.series.filter(
+                          (serie) => !serie.isFilteredOut,
+                      ),
+                      tooltip,
+                      tooltipSort,
+                  }
+                : EMPTY_CARTESIAN_CHART_CONFIG.eChartsConfig,
             conditionalFormattings,
-            dirtyMetadata,
+            metadata: dirtyMetadata,
             rowLimit,
             columnLimit,
-            metricComparison,
-        ],
-    );
+        };
+    }, [
+        dirtyLayout,
+        dirtyEchartsConfig,
+        conditionalFormattings,
+        dirtyMetadata,
+        tooltip,
+        tooltipSort,
+        rowLimit,
+        columnLimit,
+    ]);
 
     const updateMetadata = useCallback(
         (metadata: Record<string, SeriesMetadata>) => {
@@ -1037,9 +1327,9 @@ const useCartesianChartConfig = ({
         updateSeries,
         referenceLines,
         setReferenceLines,
-        tooltip: dirtyEchartsConfig?.tooltip,
+        tooltip,
         setTooltip,
-        tooltipSort: dirtyEchartsConfig?.tooltipSort,
+        tooltipSort,
         setTooltipSort,
         updateMetadata,
         rowLimit,
