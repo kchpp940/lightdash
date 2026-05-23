@@ -37,29 +37,6 @@ export type SchedulerOptions =
     | SchedulerGsheetsOptions
     | SchedulerPdfOptions;
 
-export type DashboardExportTileRange =
-    | { type: 'all' }
-    | { type: 'tabs'; tabUuids: string[] }
-    | { type: 'tiles'; tileUuids: string[] };
-
-export type DashboardExportConfig = {
-    tileRange: DashboardExportTileRange;
-    tileOrder: string[] | null;
-    includeFilterSummary: boolean;
-    preserveParameters: boolean;
-    preserveTimezone: boolean;
-    timezone: string | null;
-};
-
-export const DEFAULT_DASHBOARD_EXPORT_CONFIG: DashboardExportConfig = {
-    tileRange: { type: 'all' },
-    tileOrder: null,
-    includeFilterSummary: false,
-    preserveParameters: true,
-    preserveTimezone: true,
-    timezone: null,
-};
-
 export enum SchedulerJobStatus {
     SCHEDULED = 'scheduled',
     STARTED = 'started',
@@ -173,7 +150,6 @@ export type DashboardScheduler = SchedulerBase & {
     parameters?: ParametersValuesMap;
     customViewportWidth?: number;
     selectedTabs: string[] | null;
-    exportConfig?: DashboardExportConfig;
 };
 
 export type SqlChartScheduler = SchedulerBase & {
@@ -773,8 +749,6 @@ export type ExportCsvDashboardPayload = TraceTaskBase & {
     dashboardFilters: DashboardFilters;
     selectedTabs: string[] | null;
     dateZoomGranularity?: DateGranularity | string;
-    exportConfig?: DashboardExportConfig;
-    format?: SchedulerFormat.CSV | SchedulerFormat.GSHEETS;
 };
 
 export type DownloadAsyncQueryResultsPayload = TraceTaskBase & {

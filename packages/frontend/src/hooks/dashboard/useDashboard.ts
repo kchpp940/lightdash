@@ -6,14 +6,12 @@ import {
     type CreateDashboardWithCharts,
     type Dashboard,
     type DashboardAvailableFilters,
-    type DashboardExportConfig,
     type DashboardFilters,
     type DashboardHistory,
     type DashboardTile,
     type DashboardVersion,
     type DateGranularity,
     type SavedChartsInfoForDashboardAvailableFilters,
-    type SchedulerFormat,
     type UpdateDashboard,
 } from '@lightdash/common';
 import { IconArrowRight } from '@tabler/icons-react';
@@ -114,39 +112,11 @@ const exportDashboard = async (
     gridWidth: number | undefined,
     queryFilters: string,
     selectedTabs: string[] | null,
-    exportConfig?: DashboardExportConfig,
-    format: 'image' | 'pdf' = 'image',
 ) =>
     lightdashApi<string>({
         url: `/dashboards/${id}/export`,
         method: 'POST',
-        body: JSON.stringify({
-            queryFilters,
-            gridWidth,
-            selectedTabs,
-            exportConfig,
-            format,
-        }),
-    });
-
-const exportCsvDashboard = async (
-    id: string,
-    filters: DashboardFilters,
-    dateZoomGranularity: DateGranularity | string | undefined,
-    selectedTabs: string[] | null,
-    exportConfig?: DashboardExportConfig,
-    format: SchedulerFormat.CSV | SchedulerFormat.GSHEETS = SchedulerFormat.CSV,
-) =>
-    lightdashApi<ApiJobScheduledResponse['results']>({
-        url: `/dashboards/${id}/exportCsv`,
-        method: 'POST',
-        body: JSON.stringify({
-            filters,
-            dateZoomGranularity,
-            selectedTabs,
-            exportConfig,
-            format,
-        }),
+        body: JSON.stringify({ queryFilters, gridWidth, selectedTabs }),
     });
 
 export const useDashboardsAvailableFilters = (
@@ -258,8 +228,6 @@ export const useExportDashboard = () => {
             queryFilters: string;
             isPreview?: boolean;
             selectedTabs: string[] | null;
-            exportConfig?: DashboardExportConfig;
-            format?: 'image' | 'pdf';
         }
     >(
         (data) =>
@@ -268,8 +236,6 @@ export const useExportDashboard = () => {
                 data.gridWidth,
                 data.queryFilters,
                 data.selectedTabs,
-                data.exportConfig,
-                data.format ?? 'image',
             ),
         {
             mutationKey: ['export_dashboard'],
@@ -307,6 +273,18 @@ export const useExportDashboard = () => {
     );
 };
 
+const exportCsvDashboard = async (
+    id: string,
+    filters: DashboardFilters,
+    dateZoomGranularity: DateGranularity | string | undefined,
+    selectedTabs: string[] | null,
+) =>
+    lightdashApi<ApiJobScheduledResponse['results']>({
+        url: `/dashboards/${id}/exportCsv`,
+        method: 'POST',
+        body: JSON.stringify({ filters, dateZoomGranularity, selectedTabs }),
+    });
+
 export const useExportCsvDashboard = () => {
     const {
         showToastSuccess,
@@ -324,8 +302,6 @@ export const useExportCsvDashboard = () => {
             filters: DashboardFilters;
             dateZoomGranularity: DateGranularity | string | undefined;
             selectedTabs: string[] | null;
-            exportConfig?: DashboardExportConfig;
-            format?: SchedulerFormat.CSV | SchedulerFormat.GSHEETS;
         }
     >(
         (data) =>
@@ -334,8 +310,6 @@ export const useExportCsvDashboard = () => {
                 data.filters,
                 data.dateZoomGranularity,
                 data.selectedTabs,
-                data.exportConfig,
-                data.format ?? SchedulerFormat.CSV,
             ),
         {
             mutationKey: ['export_csv_dashboard'],

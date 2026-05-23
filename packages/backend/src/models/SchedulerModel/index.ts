@@ -137,9 +137,6 @@ export class SchedulerModel {
             enabled: scheduler.enabled,
             notificationFrequency: scheduler.notification_frequency,
             selectedTabs: scheduler.selected_tabs,
-            exportConfig: scheduler.export_config
-                ? JSON.parse(scheduler.export_config)
-                : undefined,
             includeLinks: scheduler.include_links,
             projectUuid: scheduler.project_uuid ?? undefined,
             projectName: scheduler.project_name ?? undefined,
@@ -873,11 +870,6 @@ export class SchedulerModel {
                         newScheduler.selectedTabs
                             ? newScheduler.selectedTabs
                             : null,
-                    export_config:
-                        isDashboardScheduler(newScheduler) &&
-                        newScheduler.exportConfig
-                            ? JSON.stringify(newScheduler.exportConfig)
-                            : null,
                     include_links: newScheduler.includeLinks !== false,
                 })
                 .returning('*');
@@ -979,10 +971,6 @@ export class SchedulerModel {
                     selected_tabs:
                         'selectedTabs' in scheduler && scheduler.selectedTabs
                             ? (scheduler.selectedTabs as string[])
-                            : null,
-                    export_config:
-                        'exportConfig' in scheduler && scheduler.exportConfig
-                            ? JSON.stringify(scheduler.exportConfig)
                             : null,
                     include_links: scheduler.includeLinks !== false,
                 })

@@ -14,7 +14,9 @@ import {
     derivePivotConfigurationFromPivotConfig,
     DownloadFileType,
     EmailNotificationPayload,
+    ExportConfig,
     ExportCsvDashboardPayload,
+    ExportFormat,
     FeatureFlags,
     FieldReferenceError,
     ForbiddenError,
@@ -87,6 +89,7 @@ import {
     ThresholdOptions,
     ThresholdStatus,
     TimeZone,
+    toExportConfig,
     translateSlackError,
     UnexpectedGoogleSheetsError,
     UnexpectedServerError,
@@ -153,6 +156,7 @@ import {
 import { DashboardService } from '../services/DashboardService/DashboardService';
 import { DeployService } from '../services/DeployService';
 import { ExcelService } from '../services/ExcelService/ExcelService';
+import { ExportPipelineService } from '../services/ExportPipeline/ExportPipelineService';
 import type { FeatureFlagService } from '../services/FeatureFlag/FeatureFlagService';
 import { PersistentDownloadFileService } from '../services/PersistentDownloadFileService/PersistentDownloadFileService';
 import { getDashboardParametersValuesMap } from '../services/ProjectService/parameters';
@@ -173,6 +177,7 @@ export type SchedulerTaskArguments = {
     lightdashConfig: LightdashConfig;
     analytics: LightdashAnalytics;
     csvService: CsvService;
+    exportPipelineService: ExportPipelineService;
     dashboardService: DashboardService;
     deployService: DeployService;
     projectService: ProjectService;
@@ -268,6 +273,8 @@ export default class SchedulerTask {
 
     protected readonly csvService: CsvService;
 
+    protected readonly exportPipelineService: ExportPipelineService;
+
     protected readonly dashboardService: DashboardService;
 
     protected readonly deployService: DeployService;
@@ -316,6 +323,7 @@ export default class SchedulerTask {
         this.lightdashConfig = args.lightdashConfig;
         this.analytics = args.analytics;
         this.csvService = args.csvService;
+        this.exportPipelineService = args.exportPipelineService;
         this.dashboardService = args.dashboardService;
         this.deployService = args.deployService;
         this.projectService = args.projectService;
@@ -502,46 +510,47 @@ export default class SchedulerTask {
         } else {
             deliveryUrl = `${this.lightdashConfig.siteUrl}/projects/${projectUuid}/dashboards/${dashboardUuid}/view?${schedulerUuidParam}`;
         }
-        const schedulerExportConfig: DashboardExportConfig | undefined =
-            isDashboardScheduler(scheduler)
-                ? scheduler.exportConfig ?? {
-                      tileRange: selectedTabs
-                          ? { type: 'tabs', tabUuids: selectedTabs }
-                          : { type: 'all' },
-                      tileOrder: null,
-                      includeFilterSummary: false,
-                      preserveParameters: true,
-                      preserveTimezone: true,
-                      timezone: scheduler.timezone ?? null,
-                  }
-                : undefined;
+        const exportConfig: ExportConfig = toExportConfig(
+            format,
+            scheduler.options,
+            {
+                savedChartUuid: savedChartUuid ?? undefined,
+                dashboardUuid: dashboardUuid ?? undefined,
+                selectedTabs,
+                customViewportWidth:
+                    isDashboardScheduler(scheduler) &&
+                    scheduler.customViewportWidth
+                        ? scheduler.customViewportWidth
+                        : undefined,
+                filters: scheduler.filters,
+                parameters: scheduler.parameters,
+            },
+        );
 
-        switch (format) {
-            case SchedulerFormat.IMAGE:
+        const pipeline = this.exportPipelineService;
+
+        switch (exportConfig.format) {
+            case ExportFormat.IMAGE:
                 try {
+                    const ctx = await pipeline.resolve(exportConfig, {
+                        userUuid,
+                        context,
+                    });
                     const imageId = `slack-image-notification-${nanoid()}`;
-                    const imageOptions = isSchedulerImageOptions(
-                        scheduler.options,
-                    )
-                        ? scheduler.options
-                        : undefined;
+                    const unfurlArgs = pipeline.buildUnfurlArgs(
+                        ctx,
+                        exportConfig,
+                        {
+                            imageId,
+                            userUuid,
+                            context: ScreenshotContext.SCHEDULED_DELIVERY,
+                            contextId: jobId,
+                        },
+                    );
                     const unfurlImage = await this.unfurlService.unfurlImage({
-                        url: minimalUrl,
-                        lightdashPage: pageType,
-                        imageId,
-                        authUserUuid: userUuid,
-                        withPdf: imageOptions?.withPdf,
-                        gridWidth:
-                            isDashboardScheduler(scheduler) &&
-                            scheduler.customViewportWidth
-                                ? scheduler.customViewportWidth
-                                : undefined,
-                        context: ScreenshotContext.SCHEDULED_DELIVERY,
-                        contextId: jobId,
-                        selectedTabs,
+                        ...unfurlArgs,
                         sendNowSchedulerFilters,
                         sendNowSchedulerParameters,
-                        exportConfig: schedulerExportConfig,
                     });
                     if (unfurlImage.imageUrl === undefined) {
                         throw new Error('Unable to unfurl image');
@@ -582,26 +591,27 @@ export default class SchedulerTask {
                     throw error;
                 }
                 break;
-            case SchedulerFormat.PDF:
+            case ExportFormat.PDF:
                 try {
+                    const ctx = await pipeline.resolve(exportConfig, {
+                        userUuid,
+                        context,
+                    });
                     const pdfId = `pdf-notification-${nanoid()}`;
+                    const unfurlArgs = pipeline.buildUnfurlArgs(
+                        ctx,
+                        exportConfig,
+                        {
+                            imageId: pdfId,
+                            userUuid,
+                            context: ScreenshotContext.SCHEDULED_DELIVERY,
+                            contextId: jobId,
+                        },
+                    );
                     const unfurlPdf = await this.unfurlService.unfurlImage({
-                        url: minimalUrl,
-                        lightdashPage: pageType,
-                        imageId: pdfId,
-                        authUserUuid: userUuid,
-                        outputFormat: 'pdf',
-                        gridWidth:
-                            isDashboardScheduler(scheduler) &&
-                            scheduler.customViewportWidth
-                                ? scheduler.customViewportWidth
-                                : undefined,
-                        context: ScreenshotContext.SCHEDULED_DELIVERY,
-                        contextId: jobId,
-                        selectedTabs,
+                        ...unfurlArgs,
                         sendNowSchedulerFilters,
                         sendNowSchedulerParameters,
-                        exportConfig: schedulerExportConfig,
                     });
                     if (!unfurlPdf.pdfFile) {
                         throw new Error('Unable to generate PDF');
@@ -625,12 +635,12 @@ export default class SchedulerTask {
                     throw error;
                 }
                 break;
-            case SchedulerFormat.GSHEETS:
+            case ExportFormat.GSHEETS:
                 // We don't generate CSV files for Google sheets on handleNotification task,
                 // instead we directly upload the data from the row results in the uploadGsheets task
                 throw new Error("Don't fetch csv for gsheets");
-            case SchedulerFormat.CSV:
-            case SchedulerFormat.XLSX:
+            case ExportFormat.CSV:
+            case ExportFormat.XLSX:
                 const sessionUser =
                     await this.userService.getSessionByUserUuid(userUuid);
                 const account = Account.fromSession(sessionUser);
@@ -639,7 +649,7 @@ export default class SchedulerTask {
                     : undefined;
 
                 const downloadFileType: DownloadFileType =
-                    format === SchedulerFormat.XLSX
+                    exportConfig.format === ExportFormat.XLSX
                         ? DownloadFileType.XLSX
                         : DownloadFileType.CSV;
                 const exportPivotedData =
@@ -675,11 +685,12 @@ export default class SchedulerTask {
                             await this.schedulerService.savedChartModel.get(
                                 savedChartUuid,
                             );
-                        const {
-                            pivotConfig: downloadPivotConfig,
-                            exportPivotedData: effectiveExportPivotedData,
-                        } = getDownloadPivotOptions(chart, exportPivotedData);
-                        const shouldPivotResults = !!downloadPivotConfig;
+                        const hints =
+                            await pipeline.buildChartDownloadHints(
+                                exportConfig,
+                                savedChartUuid,
+                            );
+                        const shouldPivotResults = !!hints.pivotConfig;
                         const query =
                             await this.asyncQueryService.executeAsyncSavedChartQuery(
                                 {
@@ -689,7 +700,7 @@ export default class SchedulerTask {
                                     invalidateCache: true,
                                     context:
                                         QueryExecutionContext.SCHEDULED_DELIVERY,
-                                    limit: getSchedulerCsvLimit(csvOptions),
+                                    limit: hints.limit ?? undefined,
                                     pivotResults:
                                         pivotResultsFlag.enabled &&
                                         shouldPivotResults,
@@ -701,19 +712,13 @@ export default class SchedulerTask {
                                     account,
                                     projectUuid,
                                     queryUuid: query.queryUuid,
-                                    type: downloadFileType,
-                                    onlyRaw: csvOptions?.formatted === false,
-                                    customLabels:
-                                        getCustomLabelsFromTableConfig(
-                                            chart.chartConfig.config,
-                                        ),
-                                    hiddenFields: getHiddenTableFields(
-                                        chart.chartConfig,
-                                    ),
-                                    pivotConfig: downloadPivotConfig,
-                                    exportPivotedData:
-                                        effectiveExportPivotedData,
-                                    columnOrder: chart.tableConfig.columnOrder,
+                                    type: pipeline.toDownloadFileType(hints),
+                                    onlyRaw: hints.onlyRaw,
+                                    customLabels: hints.customLabels,
+                                    hiddenFields: hints.hiddenFields,
+                                    pivotConfig: hints.pivotConfig,
+                                    exportPivotedData: hints.exportPivotedData,
+                                    columnOrder: hints.columnOrder,
                                     expirationSecondsOverride,
                                 },
                                 SCHEDULER_POLLING_OPTIONS,
@@ -742,39 +747,13 @@ export default class SchedulerTask {
                                 dashboardUuid,
                             );
 
-                        const dashboardFilters = dashboard.filters;
-                        const schedulerFilters = isDashboardScheduler(scheduler)
-                            ? scheduler.filters
-                            : undefined;
-
-                        if (schedulerFilters) {
-                            dashboardFilters.dimensions =
-                                applyDimensionOverrides(
-                                    dashboard.filters,
-                                    schedulerFilters,
-                                );
-                        }
-
-                        const dashboardParameters = dashboard.parameters || {};
-                        const schedulerParameters = isDashboardScheduler(
-                            scheduler,
-                        )
-                            ? scheduler.parameters
-                            : undefined;
-
-                        // Convert dashboard parameters to ParametersValuesMap format
-                        const convertedDashboardParameters: ParametersValuesMap =
-                            Object.fromEntries(
-                                Object.entries(dashboardParameters).map(
-                                    ([key, param]) => [key, param.value],
-                                ),
-                            );
-
-                        // Merge scheduler parameters with dashboard parameters (scheduler parameters override)
-                        const finalParameters: ParametersValuesMap = {
-                            ...convertedDashboardParameters,
-                            ...schedulerParameters,
-                        };
+                        // Use ExportPipelineService to resolve filters and parameters
+                        const resolvedCtx = await pipeline.resolve(
+                            exportConfig,
+                            { userUuid, context },
+                        );
+                        const dashboardFilters = resolvedCtx.filters;
+                        const finalParameters = resolvedCtx.parameters;
 
                         const chartTiles = dashboard.tiles
                             .filter(isDashboardChartTileType)
@@ -810,22 +789,16 @@ export default class SchedulerTask {
 
                         const csvForChartPromises = chartTiles.map(
                             async ({ chartUuid, tileUuid }) => {
-                                const chartLimit =
-                                    getSchedulerCsvLimit(csvOptions);
                                 const chart =
                                     await this.schedulerService.savedChartModel.get(
                                         chartUuid,
                                     );
-                                const {
-                                    pivotConfig: downloadPivotConfig,
-                                    exportPivotedData:
-                                        effectiveExportPivotedData,
-                                } = getDownloadPivotOptions(
-                                    chart,
-                                    exportPivotedData,
-                                );
-                                const shouldPivotResults =
-                                    !!downloadPivotConfig;
+                                const hints =
+                                    await pipeline.buildChartDownloadHints(
+                                        exportConfig,
+                                        chartUuid,
+                                    );
+                                const shouldPivotResults = !!hints.pivotConfig;
                                 const query =
                                     await this.asyncQueryService.executeAsyncDashboardChartQuery(
                                         {
@@ -840,7 +813,7 @@ export default class SchedulerTask {
                                             dashboardFilters,
                                             dashboardSorts: [],
                                             parameters: finalParameters,
-                                            limit: chartLimit,
+                                            limit: hints.limit ?? undefined,
                                             pivotResults:
                                                 pivotResultsFlag.enabled &&
                                                 shouldPivotResults,
@@ -852,21 +825,16 @@ export default class SchedulerTask {
                                             account,
                                             projectUuid,
                                             queryUuid: query.queryUuid,
-                                            type: downloadFileType,
-                                            onlyRaw:
-                                                csvOptions?.formatted === false,
-                                            customLabels:
-                                                getCustomLabelsFromTableConfig(
-                                                    chart.chartConfig.config,
-                                                ),
-                                            hiddenFields: getHiddenTableFields(
-                                                chart.chartConfig,
+                                            type: pipeline.toDownloadFileType(
+                                                hints,
                                             ),
-                                            pivotConfig: downloadPivotConfig,
+                                            onlyRaw: hints.onlyRaw,
+                                            customLabels: hints.customLabels,
+                                            hiddenFields: hints.hiddenFields,
+                                            pivotConfig: hints.pivotConfig,
                                             exportPivotedData:
-                                                effectiveExportPivotedData,
-                                            columnOrder:
-                                                chart.tableConfig.columnOrder,
+                                                hints.exportPivotedData,
+                                            columnOrder: hints.columnOrder,
                                             expirationSecondsOverride,
                                         },
                                         SCHEDULER_POLLING_OPTIONS,
@@ -884,8 +852,11 @@ export default class SchedulerTask {
                         );
                         const csvForSqlChartPromises = sqlChartTiles.map(
                             async ({ chartUuid, tileUuid }) => {
-                                const sqlLimit =
-                                    getSchedulerCsvLimit(csvOptions);
+                                const hints =
+                                    await pipeline.buildSqlChartDownloadHints(
+                                        exportConfig,
+                                        chartUuid,
+                                    );
                                 const query =
                                     await this.asyncQueryService.executeAsyncDashboardSqlChartQuery(
                                         {
@@ -901,9 +872,10 @@ export default class SchedulerTask {
                                             dashboardSorts: [],
                                             parameters: finalParameters,
                                             limit:
-                                                sqlLimit === null
+                                                hints.limit === null
                                                     ? MAX_SAFE_INTEGER
-                                                    : sqlLimit,
+                                                    : hints.limit ??
+                                                          undefined,
                                         },
                                     );
                                 const chart =
@@ -919,33 +891,13 @@ export default class SchedulerTask {
                                             account,
                                             projectUuid,
                                             queryUuid: query.queryUuid,
-                                            type: downloadFileType,
-                                            onlyRaw:
-                                                csvOptions?.formatted === false,
-                                            customLabels:
-                                                getCustomLabelsFromVizTableConfig(
-                                                    isVizTableConfig(
-                                                        chart.config,
-                                                    )
-                                                        ? chart.config
-                                                        : undefined,
-                                                ),
-                                            hiddenFields:
-                                                getHiddenFieldsFromVizTableConfig(
-                                                    isVizTableConfig(
-                                                        chart.config,
-                                                    )
-                                                        ? chart.config
-                                                        : undefined,
-                                                ),
-                                            columnOrder:
-                                                getColumnOrderFromVizTableConfig(
-                                                    isVizTableConfig(
-                                                        chart.config,
-                                                    )
-                                                        ? chart.config
-                                                        : undefined,
-                                                ),
+                                            type: pipeline.toDownloadFileType(
+                                                hints,
+                                            ),
+                                            onlyRaw: hints.onlyRaw,
+                                            customLabels: hints.customLabels,
+                                            hiddenFields: hints.hiddenFields,
+                                            columnOrder: hints.columnOrder,
                                             expirationSecondsOverride,
                                         },
                                         SCHEDULER_POLLING_OPTIONS,
@@ -1069,8 +1021,8 @@ export default class SchedulerTask {
                 break;
             default:
                 return assertUnreachable(
-                    format,
-                    `Format ${format} is not supported for scheduled delivery`,
+                    exportConfig.format,
+                    `Format ${exportConfig.format} is not supported for scheduled delivery`,
                 );
         }
 
@@ -4634,6 +4586,7 @@ export default class SchedulerTask {
     }
 
     private async exportCsvForChartTile({
+        exportConfig,
         account,
         projectUuid,
         dashboardUuid,
@@ -4643,6 +4596,7 @@ export default class SchedulerTask {
         chartUuid,
         tileUuid,
     }: {
+        exportConfig: ExportConfig;
         account: AccountType;
         projectUuid: string;
         dashboardUuid: string;
@@ -4657,10 +4611,13 @@ export default class SchedulerTask {
         fileUrl: string;
         s3FileUrl?: string;
     }> {
+        const hints = await this.exportPipelineService.buildChartDownloadHints(
+            exportConfig,
+            chartUuid,
+        );
+        const shouldPivotResults = !!hints.pivotConfig;
         const chart =
             await this.schedulerService.savedChartModel.get(chartUuid);
-        const downloadPivotConfig = getDownloadPivotConfig(chart);
-        const shouldPivotResults = !!downloadPivotConfig;
         const query =
             await this.asyncQueryService.executeAsyncDashboardChartQuery({
                 account,
@@ -4673,10 +4630,7 @@ export default class SchedulerTask {
                 dashboardFilters,
                 dashboardSorts: [],
                 dateZoom,
-                limit: getSchedulerCsvLimit({
-                    formatted: true,
-                    limit: 'table',
-                }),
+                limit: hints.limit ?? undefined,
                 pivotResults: pivotResultsFlag.enabled && shouldPivotResults,
             });
         const downloadResult =
@@ -4685,14 +4639,15 @@ export default class SchedulerTask {
                     account,
                     projectUuid,
                     queryUuid: query.queryUuid,
-                    type: DownloadFileType.CSV,
-                    onlyRaw: false,
-                    customLabels: getCustomLabelsFromTableConfig(
-                        chart.chartConfig.config,
+                    type: this.exportPipelineService.toDownloadFileType(
+                        hints,
                     ),
-                    hiddenFields: getHiddenTableFields(chart.chartConfig),
-                    pivotConfig: downloadPivotConfig,
-                    columnOrder: chart.tableConfig.columnOrder,
+                    onlyRaw: hints.onlyRaw,
+                    customLabels: hints.customLabels,
+                    hiddenFields: hints.hiddenFields,
+                    pivotConfig: hints.pivotConfig,
+                    exportPivotedData: hints.exportPivotedData,
+                    columnOrder: hints.columnOrder,
                 },
                 SCHEDULER_POLLING_OPTIONS,
             );
@@ -4705,6 +4660,7 @@ export default class SchedulerTask {
     }
 
     private async exportCsvForSqlChartTile({
+        exportConfig,
         account,
         projectUuid,
         dashboardUuid,
@@ -4712,6 +4668,7 @@ export default class SchedulerTask {
         chartUuid,
         tileUuid,
     }: {
+        exportConfig: ExportConfig;
         account: AccountType;
         projectUuid: string;
         dashboardUuid: string;
@@ -4724,6 +4681,10 @@ export default class SchedulerTask {
         fileUrl: string;
         s3FileUrl?: string;
     }> {
+        const hints = await this.exportPipelineService.buildSqlChartDownloadHints(
+            exportConfig,
+            chartUuid,
+        );
         const query =
             await this.asyncQueryService.executeAsyncDashboardSqlChartQuery({
                 account,
@@ -4736,16 +4697,13 @@ export default class SchedulerTask {
                 dashboardFilters,
                 dashboardSorts: [],
                 limit:
-                    getSchedulerCsvLimit({
-                        formatted: true,
-                        limit: 'table',
-                    }) ?? MAX_SAFE_INTEGER,
+                    hints.limit === null
+                        ? MAX_SAFE_INTEGER
+                        : hints.limit ?? undefined,
             });
         const chart = await this.asyncQueryService.savedSqlModel.getByUuid(
             chartUuid,
-            {
-                projectUuid,
-            },
+            { projectUuid },
         );
         const downloadResult =
             await this.asyncQueryService.downloadSyncQueryResults(
@@ -4753,23 +4711,13 @@ export default class SchedulerTask {
                     account,
                     projectUuid,
                     queryUuid: query.queryUuid,
-                    type: DownloadFileType.CSV,
-                    onlyRaw: false,
-                    customLabels: getCustomLabelsFromVizTableConfig(
-                        isVizTableConfig(chart.config)
-                            ? chart.config
-                            : undefined,
+                    type: this.exportPipelineService.toDownloadFileType(
+                        hints,
                     ),
-                    hiddenFields: getHiddenFieldsFromVizTableConfig(
-                        isVizTableConfig(chart.config)
-                            ? chart.config
-                            : undefined,
-                    ),
-                    columnOrder: getColumnOrderFromVizTableConfig(
-                        isVizTableConfig(chart.config)
-                            ? chart.config
-                            : undefined,
-                    ),
+                    onlyRaw: hints.onlyRaw,
+                    customLabels: hints.customLabels,
+                    hiddenFields: hints.hiddenFields,
+                    columnOrder: hints.columnOrder,
                 },
                 SCHEDULER_POLLING_OPTIONS,
             );

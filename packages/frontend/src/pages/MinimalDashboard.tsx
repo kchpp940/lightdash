@@ -1,6 +1,5 @@
 import type {
     Dashboard,
-    DashboardExportConfig,
     DashboardFilterRule,
     DashboardTab,
     ParametersValuesMap,
@@ -8,13 +7,11 @@ import type {
 import {
     assertUnreachable,
     DashboardTileTypes,
-    DEFAULT_DASHBOARD_EXPORT_CONFIG,
     isDashboardScheduler,
     isTileInSelectedTabs,
     SessionStorageKeys,
 } from '@lightdash/common';
 import { useSessionStorage } from '@mantine/hooks';
-import { Box, Stack, Text } from '@mantine-8/core';
 import { IconLayoutDashboard } from '@tabler/icons-react';
 import { useCallback, useEffect, useMemo, useState, type FC } from 'react';
 import { Responsive, WidthProvider, type Layout } from 'react-grid-layout';
@@ -44,98 +41,6 @@ import '../styles/react-grid.css';
 
 const ResponsiveGridLayout = WidthProvider(Responsive);
 
-const DashboardExportFilterSummary: FC<{
-    filters: DashboardFilterRule[] | undefined;
-    parameters: ParametersValuesMap | undefined;
-    timezone: string | null;
-}> = ({ filters, parameters, timezone }) => {
-    const hasFilters = filters && filters.length > 0;
-    const hasParameters =
-        parameters && Object.keys(parameters).length > 0;
-    const hasTimezone = !!timezone;
-
-    if (!hasFilters && !hasParameters && !hasTimezone) {
-        return null;
-    }
-
-    const formatFilterValue = (filter: DashboardFilterRule): string => {
-        const values = filter.values ?? [];
-        if (values.length === 0) return `${filter.operator}`;
-        return values
-            .map((v) => (typeof v === 'string' ? v : JSON.stringify(v)))
-            .join(', ');
-    };
-
-    const formatParameterValue = (value: unknown): string => {
-        if (typeof value === 'string') return value;
-        if (typeof value === 'number' || typeof value === 'boolean')
-            return String(value);
-        try {
-            return JSON.stringify(value);
-        } catch {
-            return String(value);
-        }
-    };
-
-    return (
-        <Box
-            p="md"
-            maw="100%"
-            sx={{
-                border: '1px solid #dee2e6',
-                borderRadius: '4px',
-                marginBottom: '16px',
-                backgroundColor: '#f8f9fa',
-                pageBreakInside: 'avoid',
-            }}
-        >
-            <Stack gap="xs">
-                <Text fw={700} fz="sm">
-                    Export Summary
-                </Text>
-
-                {hasFilters && (
-                    <Stack gap={4}>
-                        <Text fz="xs" fw={600} c="dimmed">
-                            Filters
-                        </Text>
-                        {filters!.map((filter, idx) => (
-                            <Text key={idx} fz="xs" lineClamp={1}>
-                                {filter.label ?? filter.target.fieldName}:{' '}
-                                {formatFilterValue(filter)}
-                            </Text>
-                        ))}
-                    </Stack>
-                )}
-
-                {hasParameters && (
-                    <Stack gap={4}>
-                        <Text fz="xs" fw={600} c="dimmed">
-                            Parameters
-                        </Text>
-                        {Object.entries(parameters!).map(([key, value]) => (
-                            <Text key={key} fz="xs" lineClamp={1}>
-                                {key}: {formatParameterValue(value)}
-                            </Text>
-                        ))}
-                    </Stack>
-                )}
-
-                {hasTimezone && (
-                    <Stack gap={4}>
-                        <Text fz="xs" fw={600} c="dimmed">
-                            Timezone
-                        </Text>
-                        <Text fz="xs" lineClamp={1}>
-                            {timezone}
-                        </Text>
-                    </Stack>
-                )}
-            </Stack>
-        </Box>
-    );
-};
-
 type TabWithUrls = DashboardTab & {
     prevUrl: string | null;
     nextUrl: string | null;
@@ -150,10 +55,6 @@ type MinimalDashboardContentProps = {
     canNavigateBetweenTabs: boolean;
     tabsWithUrls: TabWithUrls[];
     activeTab: DashboardTab | null;
-    exportConfig: DashboardExportConfig;
-    exportFilters: DashboardFilterRule[] | undefined;
-    exportParameters: ParametersValuesMap | undefined;
-    exportTimezone: string | null;
 };
 
 const MinimalDashboardContent: FC<MinimalDashboardContentProps> = ({
@@ -164,10 +65,6 @@ const MinimalDashboardContent: FC<MinimalDashboardContentProps> = ({
     canNavigateBetweenTabs,
     tabsWithUrls,
     activeTab,
-    exportConfig,
-    exportFilters,
-    exportParameters,
-    exportTimezone,
 }) => {
     const dashboard = useDashboardContext((c) => c.dashboard);
     const isDashboardLoading = useDashboardContext((c) => c.isDashboardLoading);
@@ -220,14 +117,6 @@ const MinimalDashboardContent: FC<MinimalDashboardContentProps> = ({
 
     return (
         <>
-            {exportConfig.includeFilterSummary && (
-                <DashboardExportFilterSummary
-                    filters={exportFilters}
-                    parameters={exportParameters}
-                    timezone={exportTimezone}
-                />
-            )}
-
             {/* This is when viewing a dashboard with tabs in mobile mode - you can navigate between tabs. */}
             {canNavigateBetweenTabs && (
                 <MinimalDashboardTabs
@@ -344,22 +233,7 @@ const MinimalDashboard: FC = () => {
     });
 
     const schedulerTabs = useSearchParams('selectedTabs');
-    const exportConfigParam = useSearchParams('exportConfig');
     const dateZoom = useDateZoomGranularitySearch();
-
-    const exportConfig = useMemo<DashboardExportConfig>(() => {
-        if (exportConfigParam) {
-            try {
-                return {
-                    ...DEFAULT_DASHBOARD_EXPORT_CONFIG,
-                    ...JSON.parse(exportConfigParam),
-                };
-            } catch {
-                return DEFAULT_DASHBOARD_EXPORT_CONFIG;
-            }
-        }
-        return DEFAULT_DASHBOARD_EXPORT_CONFIG;
-    }, [exportConfigParam]);
 
     const {
         data: dashboard,
@@ -398,14 +272,12 @@ const MinimalDashboard: FC = () => {
     }, [scheduler, schedulerUuid, sendNowSchedulerFilters]);
 
     const schedulerParameters = useMemo(() => {
-        if (!exportConfig.preserveParameters) {
-            return undefined;
-        }
         if (schedulerUuid && scheduler && isDashboardScheduler(scheduler)) {
             return scheduler.parameters;
         }
+
         return sendNowSchedulerParameters;
-    }, [scheduler, schedulerUuid, sendNowSchedulerParameters, exportConfig.preserveParameters]);
+    }, [scheduler, schedulerUuid, sendNowSchedulerParameters]);
 
     const schedulerTabsSelected = useMemo(() => {
         if (schedulerTabs) {
@@ -446,19 +318,12 @@ const MinimalDashboard: FC = () => {
     const filteredAndSortedDashboardTiles = useMemo(() => {
         const filteredTiles =
             dashboard?.tiles.filter((tile) => {
-                // Apply exportConfig tileRange filtering
-                if (exportConfig.tileRange.type === 'tiles') {
-                    return exportConfig.tileRange.tileUuids.includes(tile.uuid);
-                }
-
-                // If exportConfig specifies tabs, use those instead of schedulerTabsSelected
-                const resolvedSelectedTabs =
-                    exportConfig.tileRange.type === 'tabs'
-                        ? exportConfig.tileRange.tabUuids
-                        : schedulerTabsSelected;
-
-                if (resolvedSelectedTabs) {
-                    return isTileInSelectedTabs(tile, resolvedSelectedTabs);
+                // If there are selected tabs when sending now/scheduling, aggregate ALL tiles into one view.
+                // Orphan tiles (tabUuid null/undefined) are always included so picked-tab PDF
+                // exports surface legacy tiles on the first tab, matching the backend rule in
+                // isTileInSelectedTabs (PROD-2505).
+                if (schedulerTabsSelected) {
+                    return isTileInSelectedTabs(tile, schedulerTabsSelected);
                 }
 
                 // This is when viewed a dashboard with tabs in mobile mode - you can navigate between tabs.
@@ -476,17 +341,6 @@ const MinimalDashboard: FC = () => {
                 return tileHasNoTab && isFirstTab;
             }) ?? [];
 
-        // Apply exportConfig tileOrder sorting, or default to tab order
-        if (exportConfig.tileOrder) {
-            return filteredTiles.sort((a, b) => {
-                const idxA = exportConfig.tileOrder!.indexOf(a.uuid);
-                const idxB = exportConfig.tileOrder!.indexOf(b.uuid);
-                const orderA = idxA === -1 ? Number.POSITIVE_INFINITY : idxA;
-                const orderB = idxB === -1 ? Number.POSITIVE_INFINITY : idxB;
-                return orderA - orderB;
-            });
-        }
-
         // Sort tiles by their tab order
         return filteredTiles.sort((a, b) => {
             const tabAIndex = sortedTabs.findIndex(
@@ -497,7 +351,7 @@ const MinimalDashboard: FC = () => {
             );
             return tabAIndex - tabBIndex;
         });
-    }, [dashboard?.tiles, schedulerTabsSelected, activeTab, sortedTabs, exportConfig]);
+    }, [dashboard?.tiles, schedulerTabsSelected, activeTab, sortedTabs]);
 
     const layouts = useMemo(() => {
         return {
@@ -552,17 +406,6 @@ const MinimalDashboard: FC = () => {
                 canNavigateBetweenTabs={canNavigateBetweenTabs}
                 tabsWithUrls={tabsWithUrls}
                 activeTab={activeTab}
-                exportConfig={exportConfig}
-                exportFilters={schedulerFilters}
-                exportParameters={schedulerParameters}
-                exportTimezone={
-                    exportConfig.preserveTimezone
-                        ? exportConfig.timezone ??
-                              (scheduler && isDashboardScheduler(scheduler)
-                                  ? scheduler.timezone ?? null
-                                  : null)
-                        : null
-                }
             />
         </DashboardProvider>
     );
