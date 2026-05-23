@@ -46,6 +46,8 @@ import {
     createStack100TooltipFormatter,
     transformToPercentageStacking,
 } from './helpers/tooltipFormatter';
+import { filterValidMetricComparisons, isComparisonConfigValid } from './helpers/metricComparison';
+import { MetricComparisonMode } from './types';
 import {
     SortByDirection,
     StackType,
@@ -792,6 +794,177 @@ export class CartesianChartDataModel {
             );
         }
 
+        // Inject metric comparison metadata into series for tooltip delta/rate
+        const metricComparisons = display?.metricComparisons;
+        if (metricComparisons && metricComparisons.length > 0) {
+            // Filter out invalid comparison configs before processing
+            const validComparisons = filterValidMetricComparisons(metricComparisons);
+            if (validComparisons.length > 0) {
+                series = series.map((s) => {
+                    const seriesRef =
+                        (s.encode && typeof s.encode === 'object' && 'y' in s.encode
+                            ? s.encode.y
+                            : undefined) || s.dimensions?.[1];
+                    if (!seriesRef) return s;
+
+                    const comparisonConfig = validComparisons.find(
+                        (mc) =>
+                            mc.baseSeriesRef === seriesRef &&
+                            isComparisonConfigValid(mc),
+                    );
+                    if (!comparisonConfig) return s;
+
+                    // Compute compareColumnKey - the column in the dataset that holds the compare value
+                    let compareColumnKey: string | undefined;
+                    if (
+                        comparisonConfig.mode ===
+                            MetricComparisonMode.PREVIOUS_PERIOD ||
+                        comparisonConfig.mode === MetricComparisonMode.YEAR_OVER_YEAR
+                    ) {
+                        // For PoP/YoY, the compare value is in the PoP additional metric column
+                        // The PoP column has a name pattern: baseMetricName__pop__granularity_offset__hash
+                        // We need to find it in the valuesColumns
+                        const popColumn = transformedData.valuesColumns.find(
+                            (vc) =>
+                                vc.referenceField ===
+                                    comparisonConfig.baseSeriesRef &&
+                                vc.pivotValues.some(
+                                    (pv) =>
+                                        typeof pv.value === 'string' &&
+                                        pv.value.includes('__pop__'),
+                                ),
+                        );
+                        compareColumnKey = popColumn?.pivotColumnName;
+                    } else if (
+                        comparisonConfig.mode ===
+                            MetricComparisonMode.CUSTOM_COLUMN &&
+                        comparisonConfig.compareColumnRef
+                    ) {
+                        // For custom column, find the column by reference
+                        const customColumn =
+                            transformedData.valuesColumns.find(
+                                (vc) =>
+                                    vc.referenceField ===
+                                    comparisonConfig.compareColumnRef,
+                            ) ||
+                            transformedData.valuesColumns.find(
+                                (vc) =>
+                                    vc.pivotColumnName ===
+                                    comparisonConfig.compareColumnRef,
+                            );
+                        compareColumnKey = customColumn?.pivotColumnName;
+                    }
+
+                    return {
+                        ...s,
+                        metricComparisonConfig: {
+                            ...comparisonConfig,
+                            compareColumnKey,
+                        },
+                    };
+                });
+            }
+        }
+
+        // Style comparison series (dashed line / semi-transparent bar)
+        if (metricComparisons && metricComparisons.length > 0) {
+            const validComparisons = filterValidMetricComparisons(metricComparisons);
+            const compareColumnKeys = new Set<string>();
+            validComparisons.forEach((mc) => {
+                if (!mc.showComparisonSeries) return;
+
+                if (
+                    mc.mode === MetricComparisonMode.PREVIOUS_PERIOD ||
+                    mc.mode === MetricComparisonMode.YEAR_OVER_YEAR
+                ) {
+                    // For PoP/YoY, find the series whose column contains __pop__
+                    const popSeries = series.find((s) => {
+                        const ref =
+                            (s.encode &&
+                                typeof s.encode === 'object' &&
+                                'y' in s.encode &&
+                                s.encode.y) ||
+                            s.dimensions?.[1];
+                        return (
+                            typeof ref === 'string' &&
+                            ref.includes('__pop__') &&
+                            ref.startsWith(mc.baseSeriesRef.split('.')[0])
+                        );
+                    });
+                    if (popSeries) {
+                        const ref =
+                            (popSeries.encode &&
+                                typeof popSeries.encode === 'object' &&
+                                'y' in popSeries.encode &&
+                                popSeries.encode.y) ||
+                            popSeries.dimensions?.[1];
+                        if (typeof ref === 'string')
+                            compareColumnKeys.add(ref);
+                    }
+                } else if (
+                    mc.mode === MetricComparisonMode.CUSTOM_COLUMN &&
+                    mc.compareColumnRef
+                ) {
+                    // For custom column, find the series by reference
+                    const customSeries = series.find((s) => {
+                        const ref =
+                            (s.encode &&
+                                typeof s.encode === 'object' &&
+                                'y' in s.encode &&
+                                s.encode.y) ||
+                            s.dimensions?.[1];
+                        return (
+                            ref === mc.compareColumnRef ||
+                            (typeof ref === 'string' &&
+                                ref.endsWith(
+                                    `_${mc.compareColumnRef}`,
+                                ))
+                        );
+                    });
+                    if (customSeries) {
+                        const ref =
+                            (customSeries.encode &&
+                                typeof customSeries.encode === 'object' &&
+                                'y' in customSeries.encode &&
+                                customSeries.encode.y) ||
+                            customSeries.dimensions?.[1];
+                        if (ref) compareColumnKeys.add(ref);
+                    }
+                }
+            });
+
+            if (compareColumnKeys.size > 0) {
+                series = series.map((s) => {
+                    const ref =
+                        (s.encode &&
+                            typeof s.encode === 'object' &&
+                            'y' in s.encode &&
+                            s.encode.y) ||
+                        s.dimensions?.[1];
+                    if (!ref || !compareColumnKeys.has(ref)) return s;
+
+                    if (s.type === CartesianSeriesType.LINE) {
+                        return {
+                            ...s,
+                            lineStyle: {
+                                type: 'dashed' as const,
+                                opacity: 0.5,
+                            },
+                            itemStyle: {
+                                opacity: 0.5,
+                            },
+                        };
+                    }
+                    return {
+                        ...s,
+                        itemStyle: {
+                            opacity: 0.4,
+                        },
+                    };
+                });
+            }
+        }
+
         const xAxisType =
             display?.xAxis?.type ||
             getFirstIndexColumns(transformedData.indexColumn)?.type ||
@@ -1052,4 +1225,5 @@ export type CartesianChartDisplay = {
         align: 'start' | 'center' | 'end';
     };
     stack?: boolean | StackType; // Support both old boolean and new StackType for backward compatibility
+    metricComparisons?: import('./types').MetricComparisonConfig[];
 };

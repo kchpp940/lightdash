@@ -10,7 +10,7 @@ import { type MetricQuery, type MetricQueryRequest } from './metricQuery';
 import { type ResolvedProjectColorPalette } from './organization';
 import { type ParametersValuesMap } from './parameters';
 import type { SchedulerAndTargets } from './scheduler';
-// eslint-disable-next-line import/no-cycle
+import { type MetricComparisonConfig } from '../visualizations/types';
 import { type SpaceAccess } from './space';
 import { type LightdashUser, type UpdatedByUser } from './user';
 import { type ValidationSummary } from './validation';
@@ -757,6 +757,8 @@ export type CartesianChart = {
     rowLimit?: RowLimit;
     /** Maximum number of pivot columns to display */
     columnLimit?: number;
+    /** Metric comparison configuration */
+    metricComparisons?: MetricComparisonConfig[];
 };
 
 export type BigNumberConfig = {

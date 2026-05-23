@@ -26,7 +26,6 @@ import {
     IconPencil,
     IconRotate2,
     IconTrash,
-    IconUsers,
 } from '@tabler/icons-react';
 import { useCallback, useEffect, useMemo, useState, type FC } from 'react';
 import FieldIcon from '../../../../components/common/Filters/FieldIcon';
@@ -43,7 +42,6 @@ import { useProject } from '../../../../hooks/useProject';
 import useDashboardContext from '../../../../providers/Dashboard/useDashboardContext';
 import useDashboardTileStatusContext from '../../../../providers/Dashboard/useDashboardTileStatusContext';
 import { hasSavedFilterValueChanged } from '../../../dashboardFilters/FilterConfiguration/utils';
-import type { SchedulerFormRecipientGroup } from './schedulerFormContext';
 
 const isValidFilterOperator = (value: unknown): value is FilterOperator =>
     Object.values(FilterOperator).includes(value as FilterOperator);
@@ -334,12 +332,6 @@ type SchedulerFiltersProps = {
     draftFilters: DashboardFilterRule[] | undefined;
     savedFilters: DashboardFilterRule[] | undefined;
     isEditMode: boolean;
-    useRecipientGroups: boolean;
-    recipientGroups: SchedulerFormRecipientGroup[];
-    onRecipientGroupChange: (
-        index: number,
-        updates: Partial<SchedulerFormRecipientGroup>,
-    ) => void;
 };
 
 export const SchedulerFormFiltersTab: FC<SchedulerFiltersProps> = ({
@@ -348,12 +340,7 @@ export const SchedulerFormFiltersTab: FC<SchedulerFiltersProps> = ({
     savedFilters,
     isEditMode,
     onChange,
-    useRecipientGroups,
-    recipientGroups,
-    onRecipientGroupChange,
 }) => {
-    const [activeGroupIndex, setActiveGroupIndex] = useState<number>(0);
-
     const { data: project, isInitialLoading } = useProject(
         dashboard?.projectUuid,
     );
@@ -367,39 +354,12 @@ export const SchedulerFormFiltersTab: FC<SchedulerFiltersProps> = ({
 
     const tileNamesById = useDashboardTileStatusContext((c) => c.tileNamesById);
 
-    // When using recipient groups, each group has its own filters.
-    // Determine which draft/saved filters to use based on active group.
-    const effectiveDraftFilters = useMemo(() => {
-        if (useRecipientGroups && recipientGroups[activeGroupIndex]) {
-            return recipientGroups[activeGroupIndex].filters;
-        }
-        return draftFilters;
-    }, [useRecipientGroups, recipientGroups, activeGroupIndex, draftFilters]);
-
-    const effectiveSavedFilters = useMemo(() => {
-        if (useRecipientGroups && recipientGroups[activeGroupIndex]) {
-            return recipientGroups[activeGroupIndex].filters;
-        }
-        return savedFilters;
-    }, [useRecipientGroups, recipientGroups, activeGroupIndex, savedFilters]);
-
-    const effectiveOnChange = useCallback(
-        (filters: DashboardFilterRule[]) => {
-            if (useRecipientGroups) {
-                onRecipientGroupChange(activeGroupIndex, { filters });
-            } else {
-                onChange(filters);
-            }
-        },
-        [useRecipientGroups, activeGroupIndex, onRecipientGroupChange, onChange],
-    );
-
     const { savedFiltersInDashboard, savedFiltersNotInDashboard } =
         useMemo(() => {
             const inDashboard: typeof savedFilters = [];
             const notInDashboard: typeof savedFilters = [];
 
-            effectiveSavedFilters?.forEach((filter) => {
+            savedFilters?.forEach((filter) => {
                 const isInDashboard = currentDashboardFilters.dimensions.some(
                     (d) => d.id === filter.id,
                 );
@@ -415,22 +375,22 @@ export const SchedulerFormFiltersTab: FC<SchedulerFiltersProps> = ({
                 savedFiltersInDashboard: inDashboard ?? [],
                 savedFiltersNotInDashboard: notInDashboard ?? [],
             };
-        }, [effectiveSavedFilters, currentDashboardFilters.dimensions]);
+        }, [savedFilters, currentDashboardFilters.dimensions]);
 
     // Initialize form with live filters if no saved filters exist
     useEffect(() => {
         if (
             !isEditMode &&
-            (effectiveDraftFilters?.length ?? 0) === 0 &&
+            draftFilters?.length === 0 &&
             currentDashboardFilters.dimensions.length > 0
         ) {
-            effectiveOnChange(currentDashboardFilters.dimensions);
+            onChange(currentDashboardFilters.dimensions);
         }
     }, [
         currentDashboardFilters.dimensions,
-        effectiveSavedFilters,
-        effectiveOnChange,
-        effectiveDraftFilters,
+        savedFilters,
+        onChange,
+        draftFilters,
         isEditMode,
     ]);
 
@@ -446,22 +406,22 @@ export const SchedulerFormFiltersTab: FC<SchedulerFiltersProps> = ({
             const updatedFilters = updateFilters(
                 updatedFilter,
                 originalFilter,
-                effectiveDraftFilters,
+                draftFilters,
             );
 
-            effectiveOnChange(updatedFilters ?? effectiveDraftFilters ?? []);
+            onChange(updatedFilters ?? draftFilters ?? []);
         },
-        [effectiveOnChange, effectiveDraftFilters],
+        [onChange, draftFilters],
     );
 
     const handleRemoveFilter = useCallback(
         (filterId: string) => {
-            const updatedFilters = effectiveDraftFilters?.filter(
+            const updatedFilters = draftFilters?.filter(
                 (f) => f.id !== filterId,
             );
-            effectiveOnChange(updatedFilters ?? []);
+            onChange(updatedFilters ?? []);
         },
-        [effectiveOnChange, effectiveDraftFilters],
+        [onChange, draftFilters],
     );
 
     if (isInitialLoading || isLoadingDashboardFilters || !project) {
@@ -473,7 +433,7 @@ export const SchedulerFormFiltersTab: FC<SchedulerFiltersProps> = ({
         );
     }
 
-    const requiredFiltersWithoutValues = (effectiveDraftFilters ?? []).filter(
+    const requiredFiltersWithoutValues = (draftFilters ?? []).filter(
         (filter) =>
             filter.required && (!filter.values || filter.values.length === 0),
     );
@@ -486,31 +446,7 @@ export const SchedulerFormFiltersTab: FC<SchedulerFiltersProps> = ({
             startOfWeek={project.warehouseConnection?.startOfWeek ?? undefined}
             dashboardFilters={currentDashboardFilters}
         >
-            {useRecipientGroups && recipientGroups.length > 0 && (
-                <Group mb="md">
-                    <MantineIcon icon={IconUsers} size="sm" color="blue.5" />
-                    <Text size="xs" fw={500} c="ldGray.7">
-                        Edit filters for recipient group:
-                    </Text>
-                    <Select
-                        size="xs"
-                        style={{ minWidth: 200 }}
-                        data={recipientGroups.map((g, i) => ({
-                            value: String(i),
-                            label: g.name || `Group ${i + 1}`,
-                        }))}
-                        value={String(activeGroupIndex)}
-                        onChange={(val) => {
-                            if (val !== null) {
-                                setActiveGroupIndex(Number(val));
-                            }
-                        }}
-                    />
-                </Group>
-            )}
-
-            {(effectiveDraftFilters?.length ?? 0) +
-                savedFiltersNotInDashboard?.length >
+            {(draftFilters?.length ?? 0) + savedFiltersNotInDashboard?.length >
             0 ? (
                 <Stack mb="sm">
                     {requiredFiltersWithoutValues.length > 0 && (
@@ -518,7 +454,7 @@ export const SchedulerFormFiltersTab: FC<SchedulerFiltersProps> = ({
                             All required filters must have values
                         </Text>
                     )}
-                    {effectiveDraftFilters?.map((filter) => {
+                    {draftFilters?.map((filter) => {
                         const originalFilter = isEditMode
                             ? savedFiltersInDashboard?.find(
                                   (sf) => sf.id === filter.id,
@@ -567,7 +503,7 @@ export const SchedulerFormFiltersTab: FC<SchedulerFiltersProps> = ({
                         </Text>
                     )}
                     {savedFiltersNotInDashboard?.map((filter) => {
-                        const schedulerFilter = effectiveDraftFilters?.find(
+                        const schedulerFilter = draftFilters?.find(
                             (sf) => sf.id === filter.id,
                         );
 

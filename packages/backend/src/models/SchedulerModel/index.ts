@@ -132,7 +132,6 @@ export class SchedulerModel {
             options: scheduler.options,
             filters: scheduler.filters,
             parameters: scheduler.parameters,
-            recipientGroups: scheduler.recipient_groups,
             customViewportWidth: scheduler.custom_viewport_width,
             thresholds: scheduler.thresholds || undefined,
             enabled: scheduler.enabled,
@@ -855,11 +854,6 @@ export class SchedulerModel {
                         newScheduler.parameters
                             ? JSON.stringify(newScheduler.parameters)
                             : null,
-                    recipient_groups:
-                        isDashboardScheduler(newScheduler) &&
-                        newScheduler.recipientGroups
-                            ? JSON.stringify(newScheduler.recipientGroups)
-                            : null,
                     custom_viewport_width:
                         isDashboardScheduler(newScheduler) &&
                         newScheduler.customViewportWidth
@@ -963,11 +957,6 @@ export class SchedulerModel {
                     parameters:
                         'parameters' in scheduler && scheduler.parameters
                             ? JSON.stringify(scheduler.parameters)
-                            : null,
-                    recipient_groups:
-                        'recipientGroups' in scheduler &&
-                        scheduler.recipientGroups
-                            ? JSON.stringify(scheduler.recipientGroups)
                             : null,
                     custom_viewport_width:
                         'customViewportWidth' in scheduler &&

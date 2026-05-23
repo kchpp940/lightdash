@@ -8,6 +8,7 @@ import {
     type PivotReference,
     type Series,
 } from '../../types/savedCharts';
+import { TimeFrames } from '../../types/timeFrames';
 import { type CartesianChartDisplay } from '../CartesianChartDataModel';
 
 export enum VizAggregationOptions {
@@ -401,6 +402,11 @@ export type EChartsSeries = {
         /** The field ID of the base metric this PoP series compares against */
         baseFieldId: string;
     };
+    // Metadata for metric comparison mode (delta/rate tooltip lines)
+    metricComparisonConfig?: MetricComparisonConfig & {
+        /** The column name in the dataset that holds the compare value */
+        compareColumnKey?: string;
+    };
     clip?: boolean;
 };
 
@@ -442,4 +448,22 @@ export type SqlRunnerEChartsSeries = Omit<
         formatter?: (params: AnyType) => string;
     };
     barCategoryGap?: string;
+};
+
+export enum MetricComparisonMode {
+    PREVIOUS_PERIOD = 'previousPeriod',
+    YEAR_OVER_YEAR = 'yearOverYear',
+    CUSTOM_COLUMN = 'customColumn',
+}
+
+export type MetricComparisonConfig = {
+    baseSeriesRef: string;
+    mode: MetricComparisonMode;
+    granularity?: TimeFrames;
+    periodOffset?: number;
+    timeDimensionId?: string;
+    compareColumnRef?: string;
+    showDelta?: boolean;
+    showRate?: boolean;
+    showComparisonSeries?: boolean;
 };

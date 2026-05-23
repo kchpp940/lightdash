@@ -9,17 +9,15 @@ import {
     Center,
     Group,
     Loader,
-    Select,
     Stack,
     Text,
     Tooltip,
 } from '@mantine-8/core';
-import { IconPencil, IconRotate2, IconUsers } from '@tabler/icons-react';
+import { IconPencil, IconRotate2 } from '@tabler/icons-react';
 import isEqual from 'lodash/isEqual';
 import { useCallback, useMemo, useState, type FC } from 'react';
 import MantineIcon from '../../../../components/common/MantineIcon';
 import { ParameterInput } from '../../../parameters/components/ParameterInput';
-import type { SchedulerFormRecipientGroup } from './schedulerFormContext';
 
 type SchedulerParameterItemProps = {
     paramKey: string;
@@ -143,12 +141,6 @@ type SchedulerParametersProps = {
     schedulerParameterValues: ParametersValuesMap | undefined;
     availableParameters: ParameterDefinitions | undefined;
     isLoading: boolean;
-    useRecipientGroups: boolean;
-    recipientGroups: SchedulerFormRecipientGroup[];
-    onRecipientGroupChange: (
-        index: number,
-        updates: Partial<SchedulerFormRecipientGroup>,
-    ) => void;
 };
 
 export const SchedulerFormParametersTab: FC<SchedulerParametersProps> = ({
@@ -158,80 +150,49 @@ export const SchedulerFormParametersTab: FC<SchedulerParametersProps> = ({
     availableParameters,
     onChange,
     isLoading,
-    useRecipientGroups,
-    recipientGroups,
-    onRecipientGroupChange,
 }) => {
-    const [activeGroupIndex, setActiveGroupIndex] = useState<number>(0);
-
-    const effectiveParameterValues = useMemo(() => {
-        if (useRecipientGroups && recipientGroups[activeGroupIndex]) {
-            return recipientGroups[activeGroupIndex].parameters;
-        }
-        return schedulerParameterValues;
-    }, [
-        useRecipientGroups,
-        recipientGroups,
-        activeGroupIndex,
-        schedulerParameterValues,
-    ]);
-
-    const effectiveOnChange = useCallback(
-        (params: ParametersValuesMap) => {
-            if (useRecipientGroups) {
-                onRecipientGroupChange(activeGroupIndex, { parameters: params });
-            } else {
-                onChange(params);
-            }
-        },
-        [
-            useRecipientGroups,
-            activeGroupIndex,
-            onRecipientGroupChange,
-            onChange,
-        ],
-    );
-
     const handleParameterChange = useCallback(
         (
             paramKey: string,
             value: string | number | string[] | number[] | null,
         ) => {
-            const updated = { ...effectiveParameterValues };
+            const updated = { ...schedulerParameterValues };
 
             if (
                 value === null ||
                 value === '' ||
                 (Array.isArray(value) && value.length === 0)
             ) {
+                // Remove parameter if set to empty/null
                 delete updated[paramKey];
             } else {
+                // Set parameter value
                 updated[paramKey] = value;
             }
 
-            effectiveOnChange(updated);
+            onChange(updated);
         },
-        [effectiveParameterValues, effectiveOnChange],
+        [schedulerParameterValues, onChange],
     );
 
     const handleRevertParameter = useCallback(
         (paramKey: string) => {
-            const updated = { ...effectiveParameterValues };
+            const updated = { ...schedulerParameterValues };
             delete updated[paramKey];
-            effectiveOnChange(updated);
+            onChange(updated);
         },
-        [effectiveParameterValues, effectiveOnChange],
+        [schedulerParameterValues, onChange],
     );
 
     const hasParameterChanged = useCallback(
         (paramKey: string) => {
-            const schedulerValue = effectiveParameterValues?.[paramKey];
+            const schedulerValue = schedulerParameterValues?.[paramKey];
             if (!schedulerValue) return false;
 
             const parameterValue = currentParameterValues?.[paramKey];
             return !isEqual(schedulerValue, parameterValue);
         },
-        [effectiveParameterValues, currentParameterValues],
+        [schedulerParameterValues, currentParameterValues],
     );
 
     if (isLoading) {
@@ -253,32 +214,9 @@ export const SchedulerFormParametersTab: FC<SchedulerParametersProps> = ({
 
     return (
         <Stack>
-            {useRecipientGroups && recipientGroups.length > 0 && (
-                <Group mb="md">
-                    <MantineIcon icon={IconUsers} size="sm" color="blue.5" />
-                    <Text size="xs" fw={500} c="ldGray.7">
-                        Edit parameters for recipient group:
-                    </Text>
-                    <Select
-                        size="xs"
-                        style={{ minWidth: 200 }}
-                        data={recipientGroups.map((g, i) => ({
-                            value: String(i),
-                            label: g.name || `Group ${i + 1}`,
-                        }))}
-                        value={String(activeGroupIndex)}
-                        onChange={(val) => {
-                            if (val !== null) {
-                                setActiveGroupIndex(Number(val));
-                            }
-                        }}
-                    />
-                </Group>
-            )}
             {Object.entries(availableParameters).map(
                 ([paramKey, parameter]) => {
-                    const schedulerValue =
-                        effectiveParameterValues?.[paramKey];
+                    const schedulerValue = schedulerParameterValues?.[paramKey];
                     // Use actual dashboard parameter value, fallback to default if not set
                     const dashboardValue =
                         currentParameterValues?.[paramKey] ??
@@ -298,7 +236,7 @@ export const SchedulerFormParametersTab: FC<SchedulerParametersProps> = ({
                             projectUuid={dashboard?.projectUuid || ''}
                             parameterValues={{
                                 ...currentParameterValues,
-                                ...effectiveParameterValues,
+                                ...schedulerParameterValues,
                             }}
                         />
                     );

@@ -178,6 +178,7 @@ import {
     type RunQueryTags,
     type Tag,
     type WarehouseSqlBuilder,
+    mergeMetricComparisonsIntoMetricQuery,
 } from '@lightdash/common';
 import {
     BigqueryWarehouseClient,
@@ -3914,6 +3915,13 @@ export class ProjectService extends BaseService {
 
         const { metricQuery } = savedChart;
 
+        // Ensure metricComparisons from chartConfig are reflected in additionalMetrics
+        const metricQueryWithComparisons = mergeMetricComparisonsIntoMetricQuery(
+            metricQuery,
+            savedChart.chartConfig,
+            explore,
+        );
+
         const queryTags: RunQueryTags = {
             ...this.getUserQueryTags(account),
             organization_uuid: organizationUuid,
@@ -3926,7 +3934,7 @@ export class ProjectService extends BaseService {
         const { cacheMetadata, rows, fields } =
             await this.runQueryAndFormatRows({
                 account,
-                metricQuery,
+                metricQuery: metricQueryWithComparisons,
                 projectUuid,
                 exploreName: savedChart.tableName,
                 csvLimit: undefined,
@@ -3938,7 +3946,7 @@ export class ProjectService extends BaseService {
             });
 
         return {
-            metricQuery,
+            metricQuery: metricQueryWithComparisons,
             cacheMetadata,
             rows,
             fields,
@@ -4043,6 +4051,13 @@ export class ProjectService extends BaseService {
                     : savedChart.metricQuery.sorts,
         };
 
+        // Ensure metricComparisons from chartConfig are reflected in additionalMetrics
+        const metricQueryWithComparisons = mergeMetricComparisonsIntoMetricQuery(
+            metricQueryWithDashboardOverrides,
+            savedChart.chartConfig,
+            explore,
+        );
+
         const queryTags: RunQueryTags = {
             ...this.getUserQueryTags(account),
             organization_uuid: organizationUuid,
@@ -4058,7 +4073,7 @@ export class ProjectService extends BaseService {
         const { cacheMetadata, rows, fields } =
             await this.runQueryAndFormatRows({
                 account,
-                metricQuery: metricQueryWithDashboardOverrides,
+                metricQuery: metricQueryWithComparisons,
                 projectUuid,
                 exploreName: savedChart.tableName,
                 csvLimit: undefined,
@@ -4073,8 +4088,8 @@ export class ProjectService extends BaseService {
             });
 
         const metricQueryDimensions = [
-            ...metricQueryWithDashboardOverrides.dimensions,
-            ...(metricQueryWithDashboardOverrides.customDimensions ?? []),
+            ...metricQueryWithComparisons.dimensions,
+            ...(metricQueryWithComparisons.customDimensions ?? []),
         ];
 
         const xAxisField = isCartesianChartConfig(savedChart.chartConfig.config)
@@ -4092,7 +4107,7 @@ export class ProjectService extends BaseService {
               );
 
         if (hasADateDimension) {
-            metricQueryWithDashboardOverrides.metadata = {
+            metricQueryWithComparisons.metadata = {
                 hasADateDimension: {
                     name: hasADateDimension.name,
                     label: hasADateDimension.label,
@@ -4108,7 +4123,7 @@ export class ProjectService extends BaseService {
                 access: spaceCtx.access,
             },
             explore,
-            metricQuery: metricQueryWithDashboardOverrides,
+            metricQuery: metricQueryWithComparisons,
             cacheMetadata,
             rows,
             appliedDashboardFilters,

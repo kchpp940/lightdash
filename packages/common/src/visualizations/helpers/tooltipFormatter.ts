@@ -28,6 +28,7 @@ import {
     type EChartsSeries,
     type PivotValuesColumn,
 } from '../types';
+import { buildComparisonTooltipLines } from './metricComparison';
 import {
     formatCartesianTooltipRow,
     formatColorIndicator,
@@ -1259,11 +1260,49 @@ export const buildCartesianTooltipFormatter =
                 const colorIndicator = formatColorIndicator(
                     extractColor(marker),
                 );
-                return formatCartesianTooltipRow(
+                const mainRow = formatCartesianTooltipRow(
                     colorIndicator,
                     displaySeriesName,
                     formatTooltipValue(formattedValue),
                 );
+
+                // Append metric comparison lines (delta/rate/compare)
+                const comparisonConfig =
+                    seriesOption?.metricComparisonConfig;
+                if (comparisonConfig) {
+                    const compareKey =
+                        comparisonConfig.compareColumnKey;
+                    let compareValue: unknown = undefined;
+                    if (compareKey) {
+                        if (
+                            param?.value &&
+                            typeof param.value === 'object' &&
+                            !Array.isArray(param.value)
+                        ) {
+                            compareValue = (
+                                param.value as Record<string, unknown>
+                            )[compareKey];
+                        } else if (
+                            param?.data &&
+                            typeof param.data === 'object'
+                        ) {
+                            compareValue = (
+                                param.data as Record<string, unknown>
+                            )[compareKey];
+                        }
+                    }
+                    const comparisonLines = buildComparisonTooltipLines({
+                        config: comparisonConfig,
+                        currentValue: valueForFormat,
+                        compareValue,
+                        baseSeriesColor: extractColor(marker),
+                    });
+                    if (comparisonLines.length > 0) {
+                        return mainRow + comparisonLines.join('');
+                    }
+                }
+
+                return mainRow;
             })
             .join('');
 

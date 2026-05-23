@@ -3,10 +3,12 @@ import {
     applyRoundedCornersToStackData,
     assertUnreachable,
     buildCartesianTooltipFormatter,
+    buildSeriesComparisonMetadata,
     calculateDynamicBorderRadius,
     CartesianSeriesType,
     CustomFormatType,
     DimensionType,
+    filterValidMetricComparisons,
     evaluateConditionalFormatExpression,
     formatItemValue,
     formatNumberValue,
@@ -1288,7 +1290,7 @@ const getEchartsSeriesFromPivotedData = (
             });
         });
 
-    return resultSeries;
+    return injectMetricComparisonMetadata(resultSeries, cartesianChart);
 };
 
 const getEchartsSeries = (
@@ -1301,7 +1303,7 @@ const getEchartsSeries = (
     // Check if 100% stacking is enabled
     const isStack100 = cartesianChart.layout.stack === StackType.PERCENT;
 
-    return (cartesianChart.eChartsConfig.series || [])
+    const resultSeries = (cartesianChart.eChartsConfig.series || [])
         .filter((s) => !s.hidden)
         .map<EChartsSeries>((series) => {
             const { flipAxes } = cartesianChart.layout;
@@ -1334,6 +1336,57 @@ const getEchartsSeries = (
                 resolvedTimezone,
             });
         });
+
+    return injectMetricComparisonMetadata(resultSeries, cartesianChart);
+};
+
+/**
+ * Inject metricComparisonConfig metadata into EChartsSeries for tooltip rendering.
+ * Matches series to comparison configs by baseSeriesRef and computes compareColumnKey.
+ */
+const injectMetricComparisonMetadata = (
+    series: EChartsSeries[],
+    cartesianChart: CartesianChart,
+): EChartsSeries[] => {
+    const metricComparisons = cartesianChart.metricComparisons;
+    if (!metricComparisons || metricComparisons.length === 0) {
+        return series;
+    }
+
+    // Filter out invalid comparison configs before processing
+    const validComparisons = filterValidMetricComparisons(metricComparisons);
+    if (validComparisons.length === 0) {
+        return series;
+    }
+
+    return series.map((s) => {
+        // Get the y field reference from the series
+        const yFieldRef =
+            (s.encode &&
+                typeof s.encode === 'object' &&
+                'seriesName' in s.encode &&
+                s.encode.seriesName) ||
+            s.dimensions?.[1]?.name;
+
+        if (!yFieldRef) return s;
+
+        // Find the matching comparison config (baseSeriesRef matches the y field)
+        const matchingConfig = validComparisons.find(
+            (mc) => mc.baseSeriesRef === yFieldRef,
+        );
+        if (!matchingConfig) return s;
+
+        // Build the comparison metadata with compareColumnKey
+        const comparisonMetadata = buildSeriesComparisonMetadata(
+            matchingConfig,
+        );
+        if (!comparisonMetadata) return s;
+
+        return {
+            ...s,
+            metricComparisonConfig: comparisonMetadata,
+        };
+    });
 };
 
 const calculateWidthText = (text: string | undefined): number => {

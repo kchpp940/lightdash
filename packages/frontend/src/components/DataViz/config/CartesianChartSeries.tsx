@@ -5,6 +5,7 @@ import {
     type AxisSide,
     type CartesianChartDisplay,
     type ChartKind,
+    type MetricComparisonConfig,
     type PivotChartLayout,
     type ValueLabelPositionOptions,
 } from '@lightdash/common';
@@ -27,6 +28,7 @@ import { type BarChartActionsType } from '../store/barChartSlice';
 import { type LineChartActionsType } from '../store/lineChartSlice';
 import { selectCurrentCartesianChartState } from '../store/selectors';
 import classes from './CartesianChartSeries.module.css';
+import { MetricComparisonConfig as MetricComparisonConfigComponent } from './MetricComparisonConfig';
 import { SingleSeriesConfiguration } from './SingleSeriesConfiguration';
 
 type ConfigurableSeries = {
@@ -159,6 +161,23 @@ export const CartesianChartSeries = ({
         );
     };
 
+    const handleComparisonChange = (
+        baseSeriesRef: string,
+        config: MetricComparisonConfig | undefined,
+    ) => {
+        dispatch(
+            actions.setMetricComparison({
+                baseSeriesRef,
+                config,
+            }),
+        );
+    };
+
+    const availableMetrics = useMemo(() => {
+        if (!currentConfig?.fieldConfig?.y) return [];
+        return currentConfig.fieldConfig.y.map((y) => y.reference);
+    }, [currentConfig?.fieldConfig?.y]);
+
     return (
         <Stack mt="sm" gap="xs">
             {Object.keys(groupedSeries).length === 0 && (
@@ -234,28 +253,54 @@ export const CartesianChartSeries = ({
                                   </Accordion.Control>
                                   <Accordion.Panel className={classes.panel}>
                                       {seriesArray.map((s, index) => (
-                                          <SingleSeriesConfiguration
+                                          <Stack
                                               key={`${s.reference}-${index}`}
-                                              reference={s.reference}
-                                              color={s.color ?? colors[index]}
-                                              colors={colors}
-                                              label={s.label}
-                                              type={s.type}
-                                              whichYAxis={s.whichYAxis}
-                                              valueLabelPosition={
-                                                  s.valueLabelPosition
-                                              }
-                                              selectedChartType={
-                                                  selectedChartType
-                                              }
-                                              onColorChange={onColorChange}
-                                              onLabelChange={handleLabelChange}
-                                              onTypeChange={handleTypeChange}
-                                              onAxisChange={handleAxisChange}
-                                              onValueLabelPositionChange={
-                                                  handleValueLabelPositionChange
-                                              }
-                                          />
+                                              spacing="xs"
+                                          >
+                                              <SingleSeriesConfiguration
+                                                  reference={s.reference}
+                                                  color={
+                                                      s.color ?? colors[index]
+                                                  }
+                                                  colors={colors}
+                                                  label={s.label}
+                                                  type={s.type}
+                                                  whichYAxis={s.whichYAxis}
+                                                  valueLabelPosition={
+                                                      s.valueLabelPosition
+                                                  }
+                                                  selectedChartType={
+                                                      selectedChartType
+                                                  }
+                                                  onColorChange={onColorChange}
+                                                  onLabelChange={handleLabelChange}
+                                                  onTypeChange={handleTypeChange}
+                                                  onAxisChange={handleAxisChange}
+                                                  onValueLabelPositionChange={
+                                                      handleValueLabelPositionChange
+                                                  }
+                                              />
+                                              <MetricComparisonConfigComponent
+                                                  baseSeriesRef={s.reference}
+                                                  config={
+                                                      currentConfig?.display
+                                                          ?.metricComparisons?.find(
+                                                              (mc) =>
+                                                                  mc.baseSeriesRef ===
+                                                                  s.reference,
+                                                          )
+                                                  }
+                                                  availableMetrics={
+                                                      availableMetrics
+                                                  }
+                                                  onChange={(config) =>
+                                                      handleComparisonChange(
+                                                          s.reference,
+                                                          config,
+                                                      )
+                                                  }
+                                              />
+                                          </Stack>
                                       ))}
                                   </Accordion.Panel>
                               </Accordion.Item>
@@ -276,24 +321,43 @@ export const CartesianChartSeries = ({
                               },
                               index,
                           ) => (
-                              <SingleSeriesConfiguration
-                                  key={`${reference}-${index}`}
-                                  reference={reference}
-                                  color={color ?? colors[index]}
-                                  colors={colors}
-                                  label={label}
-                                  type={type}
-                                  whichYAxis={whichYAxis}
-                                  valueLabelPosition={valueLabelPosition}
-                                  selectedChartType={selectedChartType}
-                                  onColorChange={onColorChange}
-                                  onLabelChange={handleLabelChange}
-                                  onTypeChange={handleTypeChange}
-                                  onAxisChange={handleAxisChange}
-                                  onValueLabelPositionChange={
-                                      handleValueLabelPositionChange
-                                  }
-                              />
+                              <Stack key={`${reference}-${index}`} spacing="xs">
+                                  <SingleSeriesConfiguration
+                                      reference={reference}
+                                      color={color ?? colors[index]}
+                                      colors={colors}
+                                      label={label}
+                                      type={type}
+                                      whichYAxis={whichYAxis}
+                                      valueLabelPosition={valueLabelPosition}
+                                      selectedChartType={selectedChartType}
+                                      onColorChange={onColorChange}
+                                      onLabelChange={handleLabelChange}
+                                      onTypeChange={handleTypeChange}
+                                      onAxisChange={handleAxisChange}
+                                      onValueLabelPositionChange={
+                                          handleValueLabelPositionChange
+                                      }
+                                  />
+                                  <MetricComparisonConfigComponent
+                                      baseSeriesRef={reference}
+                                      config={
+                                          currentConfig?.display
+                                              ?.metricComparisons?.find(
+                                                  (mc) =>
+                                                      mc.baseSeriesRef ===
+                                                      reference,
+                                              )
+                                      }
+                                      availableMetrics={availableMetrics}
+                                      onChange={(config) =>
+                                          handleComparisonChange(
+                                              reference,
+                                              config,
+                                          )
+                                      }
+                                  />
+                              </Stack>
                           ),
                       )}
         </Stack>

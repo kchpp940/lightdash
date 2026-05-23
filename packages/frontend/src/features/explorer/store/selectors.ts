@@ -8,6 +8,7 @@ import {
     getVisibleFields,
     isCustomBinDimension,
     isCustomSqlDimension,
+    mergeMetricComparisonsIntoMetricQuery,
     removeEmptyProperties,
     type AdditionalMetric,
     type ChartConfig,
@@ -602,9 +603,44 @@ const enrichWithMapExtent = (
 };
 
 /**
- * Selector for saving: Returns unsaved chart version enriched with map extent.
+ * Enriches a chart version with comparison-derived additional metrics if applicable.
+ * Only applies to Cartesian charts (line/bar) with metricComparisons configured.
+ */
+const enrichWithComparisonMetrics = (
+    chartVersion: CreateSavedChartVersion,
+    explore: Explore | undefined,
+): CreateSavedChartVersion => {
+    const { chartConfig, metricQuery } = chartVersion;
+
+    if (chartConfig.type !== ChartType.LINE && chartConfig.type !== ChartType.BAR) {
+        return chartVersion;
+    }
+
+    if (!explore) {
+        return chartVersion;
+    }
+
+    const mergedMetricQuery = mergeMetricComparisonsIntoMetricQuery(
+        metricQuery,
+        chartConfig,
+        explore,
+    );
+
+    if (mergedMetricQuery === metricQuery) {
+        return chartVersion;
+    }
+
+    return {
+        ...chartVersion,
+        metricQuery: mergedMetricQuery,
+    };
+};
+
+/**
+ * Selector for saving: Returns unsaved chart version enriched with map extent and comparison metrics.
  *
  * For map charts: Merges current map position (zoom/lat/lng) into chartConfig.
+ * For Cartesian charts: Merges comparison-derived additional metrics into metricQuery.
  * For other chart types: Returns unchanged.
  *
  * IMPORTANT: Only use this selector at save time (SaveChartButton, ChartCreateModal).
@@ -612,7 +648,9 @@ const enrichWithMapExtent = (
  * For rendering, use selectUnsavedChartVersion or specific field selectors.
  */
 export const selectUnsavedChartVersionForSave = createSelector(
-    [selectUnsavedChartVersion, selectMapExtent],
-    (unsavedChartVersion, mapExtent) =>
-        enrichWithMapExtent(unsavedChartVersion, mapExtent),
+    [selectUnsavedChartVersion, selectMapExtent, (_state: ExplorerStoreState, explore: Explore | undefined) => explore],
+    (unsavedChartVersion, mapExtent, explore) => {
+        const withMapExtent = enrichWithMapExtent(unsavedChartVersion, mapExtent);
+        return enrichWithComparisonMetrics(withMapExtent, explore);
+    },
 );

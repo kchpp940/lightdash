@@ -35,9 +35,10 @@ const SaveChartButton: FC<{
     const isAmbientAiEnabled = useAmbientAiEnabled();
     const projectUuid = useProjectUuid();
     const unsavedChartVersion = useExplorerSelector(selectUnsavedChartVersion);
-    // For saving: enriched with map extent (only subscribes here to avoid re-renders elsewhere)
+    const { data: explore } = useExplore(unsavedChartVersion.tableName);
+    // For saving: enriched with map extent and comparison metrics
     const unsavedChartVersionForSave = useExplorerSelector(
-        selectUnsavedChartVersionForSave,
+        (state) => selectUnsavedChartVersionForSave(state, explore),
     );
 
     const savedChart = useExplorerSelector(selectSavedChart);
@@ -96,7 +97,6 @@ const SaveChartButton: FC<{
             });
         }
     };
-    const { data: explore } = useExplore(unsavedChartVersion.tableName);
     const foundCustomMetricWithDuplicateId = useMemo<boolean>(() => {
         if (!explore || !unsavedChartVersion.metricQuery.additionalMetrics)
             return false;

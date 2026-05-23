@@ -38,7 +38,6 @@ export type SchedulerDb = {
     options: Record<string, AnyType>;
     filters: string | null;
     parameters: string | null;
-    recipient_groups: string | null;
     custom_viewport_width: number | null;
     thresholds: string | null;
     enabled: boolean;
@@ -124,7 +123,6 @@ export type SchedulerTable = Knex.CompositeTableType<
           | 'options'
           | 'filters'
           | 'parameters'
-          | 'recipient_groups'
           | 'custom_viewport_width'
           | 'thresholds'
           | 'notification_frequency'

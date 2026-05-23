@@ -141,26 +141,6 @@ export const isDashboardScheduler = (
 ): scheduler is DashboardScheduler =>
     'dashboardUuid' in scheduler && !!scheduler.dashboardUuid;
 
-export type SchedulerRecipientGroup = {
-    name: string;
-    timezone?: string;
-    filters?: DashboardFilterRule[];
-    parameters?: ParametersValuesMap;
-    targets: (
-        | SchedulerSlackTarget
-        | SchedulerEmailTarget
-        | SchedulerMsTeamsTarget
-        | SchedulerGoogleChatTarget
-    )[];
-};
-
-export type CreateSchedulerRecipientGroup = Omit<
-    SchedulerRecipientGroup,
-    'targets'
-> & {
-    targets: CreateSchedulerTarget[];
-};
-
 export type DashboardScheduler = SchedulerBase & {
     savedChartUuid: null;
     dashboardUuid: string;
@@ -170,7 +150,6 @@ export type DashboardScheduler = SchedulerBase & {
     parameters?: ParametersValuesMap;
     customViewportWidth?: number;
     selectedTabs: string[] | null;
-    recipientGroups?: SchedulerRecipientGroup[];
 };
 
 export type SqlChartScheduler = SchedulerBase & {
@@ -190,26 +169,6 @@ export type AppScheduler = SchedulerBase & {
 export const isAppScheduler = (
     data: Scheduler | CreateSchedulerAndTargets,
 ): data is AppScheduler => 'appUuid' in data && !!data.appUuid;
-
-export const hasRecipientGroups = (
-    scheduler: Scheduler | CreateSchedulerAndTargets,
-): scheduler is DashboardScheduler & {
-    recipientGroups: SchedulerRecipientGroup[];
-} =>
-    isDashboardScheduler(scheduler) &&
-    Array.isArray((scheduler as DashboardScheduler).recipientGroups) &&
-    (scheduler as DashboardScheduler).recipientGroups!.length > 0;
-
-export const hasCreateRecipientGroups = (
-    data:
-        | CreateSchedulerAndTargets
-        | UpdateSchedulerAndTargets
-        | DashboardScheduler,
-): boolean =>
-    'dashboardUuid' in data &&
-    !!data.dashboardUuid &&
-    Array.isArray((data as DashboardScheduler).recipientGroups) &&
-    (data as DashboardScheduler).recipientGroups!.length > 0;
 
 export const isSqlChartScheduler = (
     scheduler: Scheduler | CreateSchedulerAndTargets,
@@ -343,7 +302,7 @@ export type UpdateSchedulerAndTargets = Pick<
 > &
     Pick<
         DashboardScheduler,
-        'filters' | 'parameters' | 'customViewportWidth' | 'recipientGroups'
+        'filters' | 'parameters' | 'customViewportWidth'
     > & {
         targets: Array<
             | CreateSchedulerTarget
@@ -577,7 +536,6 @@ export type TraceTaskBase = {
     projectUuid: string;
     userUuid: string;
     schedulerUuid?: string;
-    recipientGroup?: string;
 };
 
 export type ManagedAgentHeartbeatTriggeredBy = 'cron' | 'manual' | 'on_enable';
@@ -620,7 +578,6 @@ export type NotificationPayloadBase = {
     schedulerUuid?: string;
     scheduledTime: Date;
     jobGroup: string;
-    recipientGroup?: string;
     page: {
         url: string;
         details: {

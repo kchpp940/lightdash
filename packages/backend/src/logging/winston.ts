@@ -69,7 +69,6 @@ export type ExecutionContextInfo = {
         scheduler_name?: string;
         saved_sql_uuid?: string;
         job_id?: string;
-        recipient_group?: string;
     };
 };
 

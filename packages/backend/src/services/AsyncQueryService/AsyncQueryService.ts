@@ -111,6 +111,7 @@ import {
     type WarehouseExecuteAsyncQuery,
     type WarehouseResults,
     type WarehouseSqlBuilder,
+    mergeMetricComparisonsIntoMetricQuery,
 } from '@lightdash/common';
 import { SshTunnel, warehouseSqlBuilderFromType } from '@lightdash/warehouses';
 import * as Sentry from '@sentry/node';
@@ -4103,6 +4104,13 @@ export class AsyncQueryService extends ProjectService {
             savedChartOrganizationUuid,
         );
 
+        // Ensure metricComparisons from chartConfig are reflected in additionalMetrics
+        const metricQueryWithComparisons = mergeMetricComparisonsIntoMetricQuery(
+            metricQueryWithLimit,
+            savedChart.chartConfig,
+            explore,
+        );
+
         const warehouseCredentials = await this.getWarehouseCredentials({
             projectUuid,
             userId: account.user.id,
@@ -4124,7 +4132,7 @@ export class AsyncQueryService extends ProjectService {
         );
 
         const { fields } = await this.getMetricQueryFields({
-            metricQuery: metricQueryWithLimit,
+            metricQuery: metricQueryWithComparisons,
             explore,
             warehouseSqlBuilder,
             projectUuid,
@@ -4133,7 +4141,7 @@ export class AsyncQueryService extends ProjectService {
         const pivotConfiguration = pivotResults
             ? derivePivotConfigurationFromChart(
                   savedChart,
-                  metricQueryWithLimit,
+                  metricQueryWithComparisons,
                   fields,
               )
             : undefined;
@@ -4153,7 +4161,7 @@ export class AsyncQueryService extends ProjectService {
             useTimezoneAwareDateTrunc,
         } = await this.prepareMetricQueryAsyncQueryArgs({
             account,
-            metricQuery: metricQueryWithLimit,
+            metricQuery: metricQueryWithComparisons,
             explore,
             warehouseSqlBuilder,
             parameters: combinedParameters,
@@ -4163,7 +4171,7 @@ export class AsyncQueryService extends ProjectService {
         });
 
         const routingDecision = this.getPreAggregationRoutingDecision({
-            metricQuery: metricQueryWithLimit,
+            metricQuery: metricQueryWithComparisons,
             explore,
             context,
             // TODO: allow per-chart preference to bypass pre-aggregate cache
@@ -4207,7 +4215,7 @@ export class AsyncQueryService extends ProjectService {
                 context,
                 queryTags,
                 invalidateCache,
-                metricQuery: metricQueryWithLimit,
+                metricQuery: metricQueryWithComparisons,
                 parameters: combinedParameters,
                 fields: fieldsWithOverrides,
                 sql,
@@ -4372,8 +4380,15 @@ export class AsyncQueryService extends ProjectService {
                     : savedChart.metricQuery.sorts,
         };
 
-        const metricQueryWithLimit = applyMetricQueryLimit(
+        // Ensure metricComparisons from chartConfig are reflected in additionalMetrics
+        const metricQueryWithComparisons = mergeMetricComparisonsIntoMetricQuery(
             metricQueryWithDashboardOverrides,
+            savedChart.chartConfig,
+            explore,
+        );
+
+        const metricQueryWithLimit = applyMetricQueryLimit(
+            metricQueryWithComparisons,
             limit,
             this.lightdashConfig.query?.csvCellsLimit,
             this.lightdashConfig.query?.maxLimit,
