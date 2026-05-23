@@ -7,7 +7,6 @@ import {
     VIZ_DEFAULT_AGGREGATION,
     VizAggregationOptions,
     type CartesianChartDisplay,
-    type MetricComparisonConfig,
     type PivotValuesColumn,
     type SortByDirection,
     type ValueLabelPositionOptions,
@@ -443,35 +442,6 @@ export const cartesianChartConfigSlice = createSlice({
                     ...display.series[action.payload.reference],
                     valueLabelPosition: action.payload.valueLabelPosition,
                 };
-            }
-        },
-        setMetricComparison: (
-            { display },
-            action: PayloadAction<{
-                config: MetricComparisonConfig | undefined;
-                baseSeriesRef: string;
-            }>,
-        ) => {
-            if (!display) return;
-            display.metricComparisons = display.metricComparisons ?? [];
-            const { baseSeriesRef, config } = action.payload;
-
-            const existingIndex = display.metricComparisons.findIndex(
-                (mc) => mc.baseSeriesRef === baseSeriesRef,
-            );
-
-            if (config) {
-                if (existingIndex >= 0) {
-                    display.metricComparisons[existingIndex] = config;
-                } else {
-                    display.metricComparisons.push(config);
-                }
-            } else if (existingIndex >= 0) {
-                display.metricComparisons.splice(existingIndex, 1);
-            }
-
-            if (display.metricComparisons.length === 0) {
-                delete display.metricComparisons;
             }
         },
     },

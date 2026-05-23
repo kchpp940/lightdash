@@ -11,11 +11,13 @@ import {
     type CreateSchedulerAndTargetsWithoutIds,
     type CreateSchedulerTarget,
     type Dashboard,
+    type DashboardExportConfig,
     type DashboardFilterRule,
     type ParametersValuesMap,
     type SchedulerAndTargets,
     type SchedulerCsvOptions,
     type SchedulerImageOptions,
+    DEFAULT_DASHBOARD_EXPORT_CONFIG,
 } from '@lightdash/common';
 import { createFormContext } from '@mantine/form';
 import intersection from 'lodash/intersection';
@@ -43,6 +45,7 @@ export interface SchedulerFormValues {
     parameters?: ParametersValuesMap;
     customViewportWidth?: number;
     selectedTabs?: string[] | null;
+    exportConfig?: DashboardExportConfig;
     thresholds?: Array<{
         fieldId: string;
         operator: ThresholdOperator;
@@ -79,6 +82,7 @@ export const DEFAULT_VALUES: SchedulerFormValues = {
     parameters: undefined,
     customViewportWidth: undefined,
     selectedTabs: null,
+    exportConfig: { ...DEFAULT_DASHBOARD_EXPORT_CONFIG },
     thresholds: [],
     includeLinks: true,
 };
@@ -176,6 +180,7 @@ export const getFormValuesFromScheduler = (
             parameters: schedulerData.parameters,
             customViewportWidth: schedulerData.customViewportWidth,
             selectedTabs: schedulerData.selectedTabs,
+            exportConfig: schedulerData.exportConfig || { ...DEFAULT_DASHBOARD_EXPORT_CONFIG },
         }),
         thresholds: schedulerData.thresholds,
         notificationFrequency: schedulerData.notificationFrequency,
@@ -253,6 +258,7 @@ export const transformFormValues = (
             parameters: values.parameters,
             customViewportWidth: values.customViewportWidth,
             selectedTabs: values.selectedTabs,
+            exportConfig: values.exportConfig,
         }),
         thresholds: values.thresholds,
         enabled: true,

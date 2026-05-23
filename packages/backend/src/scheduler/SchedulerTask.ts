@@ -8,6 +8,7 @@ import {
     CreateSchedulerAndTargets,
     CreateSchedulerLog,
     CreateSchedulerTarget,
+    DashboardExportConfig,
     DashboardFilters,
     DateZoom,
     derivePivotConfigurationFromPivotConfig,
@@ -501,6 +502,20 @@ export default class SchedulerTask {
         } else {
             deliveryUrl = `${this.lightdashConfig.siteUrl}/projects/${projectUuid}/dashboards/${dashboardUuid}/view?${schedulerUuidParam}`;
         }
+        const schedulerExportConfig: DashboardExportConfig | undefined =
+            isDashboardScheduler(scheduler)
+                ? scheduler.exportConfig ?? {
+                      tileRange: selectedTabs
+                          ? { type: 'tabs', tabUuids: selectedTabs }
+                          : { type: 'all' },
+                      tileOrder: null,
+                      includeFilterSummary: false,
+                      preserveParameters: true,
+                      preserveTimezone: true,
+                      timezone: scheduler.timezone ?? null,
+                  }
+                : undefined;
+
         switch (format) {
             case SchedulerFormat.IMAGE:
                 try {
@@ -526,6 +541,7 @@ export default class SchedulerTask {
                         selectedTabs,
                         sendNowSchedulerFilters,
                         sendNowSchedulerParameters,
+                        exportConfig: schedulerExportConfig,
                     });
                     if (unfurlImage.imageUrl === undefined) {
                         throw new Error('Unable to unfurl image');
@@ -585,6 +601,7 @@ export default class SchedulerTask {
                         selectedTabs,
                         sendNowSchedulerFilters,
                         sendNowSchedulerParameters,
+                        exportConfig: schedulerExportConfig,
                     });
                     if (!unfurlPdf.pdfFile) {
                         throw new Error('Unable to generate PDF');
@@ -4199,6 +4216,8 @@ export default class SchedulerTask {
                     userUuid,
                     organizationUuid,
                     projectUuid,
+                    exportConfig,
+                    format = SchedulerFormat.CSV,
                 } = payload;
 
                 const sessionUser =
@@ -4238,13 +4257,40 @@ export default class SchedulerTask {
 
                 const limit = pLimit(5);
 
+                const resolvedSelectedTabs: string[] | null =
+                    exportConfig?.tileRange?.type === 'tabs'
+                        ? exportConfig.tileRange.tabUuids
+                        : selectedTabs;
+
                 const isInSelectedTab = (tile: { tabUuid?: string | null }) =>
-                    isTileInSelectedTabs(tile, selectedTabs);
+                    isTileInSelectedTabs(tile, resolvedSelectedTabs);
+
+                const isInTileRange = (tile: { uuid: string }) => {
+                    if (!exportConfig?.tileRange) return true;
+                    if (exportConfig.tileRange.type === 'all') return true;
+                    if (exportConfig.tileRange.type === 'tabs') return true;
+                    if (exportConfig.tileRange.type === 'tiles') {
+                        return exportConfig.tileRange.tileUuids.includes(
+                            tile.uuid,
+                        );
+                    }
+                    return true;
+                };
+
+                const tileOrderIndex = (tile: { uuid: string }) => {
+                    if (!exportConfig?.tileOrder) return 0;
+                    const idx = exportConfig.tileOrder.indexOf(tile.uuid);
+                    return idx === -1 ? Number.POSITIVE_INFINITY : idx;
+                };
 
                 const chartTilePromises = dashboard.tiles
                     .filter(isDashboardChartTileType)
                     .filter((tile) => tile.properties.savedChartUuid)
                     .filter(isInSelectedTab)
+                    .filter(isInTileRange)
+                    .sort(
+                        (a, b) => tileOrderIndex(a) - tileOrderIndex(b),
+                    )
                     .map((tile) =>
                         limit(() =>
                             this.exportCsvForChartTile({
@@ -4264,6 +4310,10 @@ export default class SchedulerTask {
                     .filter(isDashboardSqlChartTile)
                     .filter((tile) => !!tile.properties.savedSqlUuid)
                     .filter(isInSelectedTab)
+                    .filter(isInTileRange)
+                    .sort(
+                        (a, b) => tileOrderIndex(a) - tileOrderIndex(b),
+                    )
                     .map((tile) =>
                         limit(() =>
                             this.exportCsvForSqlChartTile({
@@ -4306,6 +4356,88 @@ export default class SchedulerTask {
                     throw new UnexpectedServerError(
                         'All chart queries failed — no CSVs to export',
                     );
+                }
+
+                if (format === SchedulerFormat.GSHEETS) {
+                    if (!this.googleDriveClient.isEnabled) {
+                        throw new MissingConfigError(
+                            'Google Drive is not enabled',
+                        );
+                    }
+
+                    const refreshToken =
+                        await this.userService.getRefreshToken(userUuid);
+                    const { spreadsheetId, spreadsheetUrl } =
+                        await this.googleDriveClient.createNewSheet(
+                            refreshToken,
+                            dashboard.name,
+                        );
+
+                    if (!spreadsheetId) {
+                        throw new Error(
+                            'Unable to create new Google Spreadsheet',
+                        );
+                    }
+
+                    if (exportConfig?.includeFilterSummary) {
+                        const summaryRows = this.generateSummaryRows(
+                            dashboardFilters,
+                            exportConfig,
+                        );
+                        if (summaryRows.length > 0) {
+                            await this.googleDriveClient.appendCsvToSheet(
+                                refreshToken,
+                                spreadsheetId,
+                                summaryRows,
+                                'Export Summary',
+                            );
+                        }
+                    }
+
+                    const gsheetsLimit = pLimit(3);
+                    const gsheetsResults = await Promise.allSettled(
+                        successfulResults.map((r) =>
+                            gsheetsLimit(async () => {
+                                const csvFetchUrl =
+                                    r.value.s3FileUrl ?? r.value.fileUrl;
+                                const csvResponse = await fetch(csvFetchUrl);
+                                if (
+                                    !csvResponse.ok || !csvResponse.body
+                                ) {
+                                    throw new Error(
+                                        `Failed to fetch CSV for ${r.value.chartName}`,
+                                    );
+                                }
+                                const csvText = await csvResponse.text();
+                                const csvLines = csvText
+                                    .split('\n')
+                                    .filter((line) => line.trim() !== '')
+                                    .map((line) => line.split(','));
+
+                                await this.googleDriveClient.appendCsvToSheet(
+                                    refreshToken,
+                                    spreadsheetId,
+                                    csvLines,
+                                    r.value.chartName,
+                                );
+                            }),
+                        ),
+                    );
+
+                    const gsheetsFailedCount = gsheetsResults.filter(
+                        (r) => r.status === 'rejected',
+                    ).length;
+
+                    if (gsheetsFailedCount > 0) {
+                        Logger.warn(
+                            `Dashboard GSheets export completed with ${gsheetsFailedCount} failed sheet(s) out of ${gsheetsResults.length} total`,
+                        );
+                    }
+
+                    return {
+                        url: spreadsheetUrl,
+                        numFailures: gsheetsFailedCount,
+                    };
                 }
 
                 // Fetch CSVs from presigned URLs and zip them
@@ -4400,6 +4532,21 @@ export default class SchedulerTask {
                         );
                     }
 
+                    if (exportConfig?.includeFilterSummary) {
+                        const summaryRows = this.generateSummaryRows(
+                            dashboardFilters,
+                            exportConfig,
+                        );
+                        if (summaryRows.length > 0) {
+                            const summaryCsv = summaryRows
+                                .map((row) => row.join(','))
+                                .join('\n');
+                            archive.append(summaryCsv, {
+                                name: '00_export_summary.csv',
+                            });
+                        }
+                    }
+
                     validCsvStreams.forEach((s) => {
                         const name = deduplicateName(s.filename);
                         archive.append(s.stream, {
@@ -4450,6 +4597,40 @@ export default class SchedulerTask {
                 return { url, numFailures: failedCount };
             },
         );
+    }
+
+    private generateSummaryRows(
+        dashboardFilters: DashboardFilters,
+        exportConfig: DashboardExportConfig,
+    ): string[][] {
+        const rows: string[][] = [];
+
+        rows.push(['Export Summary', '']);
+        rows.push(['', '']);
+
+        if (dashboardFilters?.dimensions?.length || dashboardFilters?.metrics?.length) {
+            rows.push(['Filters', '']);
+            const allFilters = [
+                ...(dashboardFilters.dimensions || []),
+                ...(dashboardFilters.metrics || []),
+            ];
+            allFilters.forEach((filter) => {
+                const values = filter.values?.join(', ') || '';
+                rows.push([
+                    filter.label || filter.target.fieldName,
+                    `${filter.operator}: ${values}`,
+                ]);
+            });
+            rows.push(['', '']);
+        }
+
+        if (exportConfig.timezone) {
+            rows.push(['Timezone', exportConfig.timezone]);
+        }
+
+        rows.push(['Export Date', new Date().toISOString()]);
+
+        return rows;
     }
 
     private async exportCsvForChartTile({

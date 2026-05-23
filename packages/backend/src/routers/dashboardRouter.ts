@@ -144,6 +144,8 @@ dashboardRouter.post(
                     req.body.gridWidth,
                     req.user!,
                     req.body.selectedTabs,
+                    req.body.exportConfig,
+                    req.body.format,
                 );
 
             res.json({
@@ -178,6 +180,8 @@ dashboardRouter.post(
                     req.body.filters,
                     validatedSelectedTabs,
                     req.body.dateZoomGranularity,
+                    req.body.exportConfig,
+                    req.body.format,
                 );
 
             res.json({

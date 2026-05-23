@@ -4,6 +4,7 @@ import {
     assertUnreachable,
     AuthorizationError,
     ChartType,
+    DashboardExportConfig,
     DashboardTileTypes,
     DownloadFileType,
     ForbiddenError,
@@ -567,6 +568,7 @@ export class UnfurlService extends BaseService {
         selectedTabs,
         sendNowSchedulerFilters,
         sendNowSchedulerParameters,
+        exportConfig,
     }: {
         url: string;
         lightdashPage?: LightdashPage;
@@ -581,6 +583,7 @@ export class UnfurlService extends BaseService {
         selectedTabs: string[] | null;
         sendNowSchedulerFilters?: DashboardFilterRule[] | undefined;
         sendNowSchedulerParameters?: ParametersValuesMap | undefined;
+        exportConfig?: DashboardExportConfig | undefined;
     }): Promise<{
         imageUrl?: string;
         pdfFile?: { source: string; fileName: string };
@@ -608,6 +611,7 @@ export class UnfurlService extends BaseService {
             selectedTabs,
             sendNowSchedulerFilters,
             sendNowSchedulerParameters,
+            exportConfig,
         };
 
         const result = await this.saveScreenshot({
@@ -675,6 +679,8 @@ export class UnfurlService extends BaseService {
         gridWidth: number | undefined,
         user: SessionUser,
         selectedTabs: string[] | null,
+        exportConfig?: DashboardExportConfig,
+        format: 'image' | 'pdf' = 'image',
     ): Promise<string> {
         const dashboard =
             await this.dashboardModel.getByIdOrSlug(dashboardUuid);
@@ -701,6 +707,13 @@ export class UnfurlService extends BaseService {
                 'selectedTabs',
                 JSON.stringify(selectedTabsList),
             );
+
+        if (exportConfig) {
+            selectedTabsParams.set(
+                'exportConfig',
+                JSON.stringify(exportConfig),
+            );
+        }
 
         const urlBase = `/minimal/projects/${dashboard.projectUuid}/dashboards/${dashboardUuid}`;
 
@@ -761,9 +774,18 @@ export class UnfurlService extends BaseService {
             imageId: `slack-image_${snakeCaseName(name)}_${useNanoid()}`,
             authUserUuid: user.userUuid,
             gridWidth,
+            outputFormat: format,
             context: ScreenshotContext.EXPORT_DASHBOARD,
             selectedTabs,
+            exportConfig,
         });
+        if (format === 'pdf') {
+            if (unfurlImage.pdfFile === undefined) {
+                throw new Error('Unable to export dashboard as PDF');
+            }
+            this.logger.info(`Dashboard "${name}" exported as PDF successfully`);
+            return unfurlImage.pdfFile.fileName;
+        }
         if (unfurlImage.imageUrl === undefined) {
             throw new Error('Unable to unfurl image');
         }
@@ -918,6 +940,7 @@ export class UnfurlService extends BaseService {
         selectedTabs,
         sendNowSchedulerFilters,
         sendNowSchedulerParameters,
+        exportConfig,
         outputFormat = 'image',
         withPdf = false,
     }: {
@@ -941,6 +964,7 @@ export class UnfurlService extends BaseService {
         selectedTabs: string[] | null;
         sendNowSchedulerFilters?: DashboardFilterRule[] | undefined;
         sendNowSchedulerParameters?: ParametersValuesMap | undefined;
+        exportConfig?: DashboardExportConfig | undefined;
         outputFormat?: 'image' | 'pdf';
         withPdf?: boolean;
     }): Promise<{ imageBuffer?: Buffer; pdfBuffer?: Buffer } | undefined> {
@@ -1084,6 +1108,8 @@ export class UnfurlService extends BaseService {
                                 sendNowSchedulerFilters,
                             [SessionStorageKeys.SEND_NOW_SCHEDULER_PARAMETERS]:
                                 sendNowSchedulerParameters,
+                            [SessionStorageKeys.DASHBOARD_EXPORT_CONFIG]:
+                                exportConfig,
                         },
                     );
 

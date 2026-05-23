@@ -43,6 +43,7 @@ export type SchedulerDb = {
     enabled: boolean;
     notification_frequency: string | null;
     selected_tabs: string[] | null;
+    export_config: string | null;
     include_links: boolean;
     deleted_at: Date | null;
     deleted_by_user_uuid: string | null;

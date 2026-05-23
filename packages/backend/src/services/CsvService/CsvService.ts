@@ -5,6 +5,7 @@ import {
     ApiSqlQueryResults,
     DashboardFilters,
     DateGranularity,
+    DashboardExportConfig,
     DownloadFileType,
     ExportCsvDashboardPayload,
     ForbiddenError,
@@ -612,6 +613,8 @@ export class CsvService extends BaseService {
         dashboardFilters: DashboardFilters,
         selectedTabs: string[] | null,
         dateZoomGranularity?: DateGranularity | string,
+        exportConfig?: DashboardExportConfig,
+        format: SchedulerFormat.CSV | SchedulerFormat.GSHEETS = SchedulerFormat.CSV,
     ) {
         const dashboard =
             await this.dashboardModel.getByIdOrSlug(dashboardUuid);
@@ -637,6 +640,8 @@ export class CsvService extends BaseService {
             dashboardFilters,
             dateZoomGranularity,
             selectedTabs,
+            exportConfig,
+            format,
             // TraceTaskBase
             organizationUuid: dashboard.organizationUuid,
             projectUuid: dashboard.projectUuid,
