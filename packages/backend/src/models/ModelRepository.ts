@@ -11,7 +11,6 @@ import { CommentModel } from './CommentModel/CommentModel';
 import { ContentModel } from './ContentModel/ContentModel';
 import { ContentVerificationModel } from './ContentVerificationModel';
 import { DashboardModel } from './DashboardModel/DashboardModel';
-import { DashboardFilterPresetModel } from './DashboardFilterPresetModel/DashboardFilterPresetModel';
 import { PersonalAccessTokenModel } from './DashboardModel/PersonalAccessTokenModel';
 import { DeploySessionModel } from './DeploySessionModel';
 import { DownloadAuditModel } from './DownloadAuditModel';
@@ -264,16 +263,6 @@ export class ModelRepository
                     lightdashConfig: this.lightdashConfig,
                     contentVerificationModel:
                         this.getContentVerificationModel(),
-                }),
-        );
-    }
-
-    public getDashboardFilterPresetModel(): DashboardFilterPresetModel {
-        return this.getModel(
-            'dashboardFilterPresetModel',
-            () =>
-                new DashboardFilterPresetModel({
-                    database: this.database,
                 }),
         );
     }

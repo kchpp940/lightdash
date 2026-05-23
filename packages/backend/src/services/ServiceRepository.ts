@@ -375,8 +375,6 @@ export class ServiceRepository
                     spacePermissionService: this.getSpacePermissionService(),
                     contentVerificationModel:
                         this.models.getContentVerificationModel(),
-                    dashboardFilterPresetModel:
-                        this.models.getDashboardFilterPresetModel(),
                 }),
         );
     }

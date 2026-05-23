@@ -1,7 +1,6 @@
 import { subject } from '@casl/ability';
 import {
     ContentType,
-    DashboardFilterPreset,
     FeatureFlags,
     ResourceViewItemType,
     type Dashboard,
@@ -70,7 +69,6 @@ import { useProject } from '../../../hooks/useProject';
 import { useServerFeatureFlag } from '../../../hooks/useServerOrClientFeatureFlag';
 import useApp from '../../../providers/App/useApp';
 import { type TilePreAggregateStatus } from '../../../providers/Dashboard/types';
-import useDashboardContext from '../../../providers/Dashboard/useDashboardContext';
 import useTracking from '../../../providers/Tracking/useTracking';
 import { EventName } from '../../../types/Events';
 import AddTileButton from '../../DashboardTiles/AddTileButton';
@@ -90,7 +88,6 @@ import headerClasses from './DashboardHeader.module.css';
 import DashboardPreAggRefreshModal from './DashboardPreAggRefreshModal';
 import { DashboardRefreshButton } from './DashboardRefreshButton';
 import { PreAggregateAuditDrawer } from './PreAggregateAuditIndicator';
-import DashboardFilterPresets from './DashboardFilterPresets/DashboardFilterPresets';
 
 type DashboardHeaderProps = {
     dashboard: Dashboard;
@@ -198,28 +195,6 @@ const DashboardHeader = memo(
         const handleEditClick = () => {
             setIsUpdating(true);
             track({ name: EventName.UPDATE_DASHBOARD_NAME_CLICKED });
-        };
-
-        const setDashboardFilters = useDashboardContext((c) => c.setDashboardFilters);
-        const setDashboardTemporaryFilters = useDashboardContext((c) => c.setDashboardTemporaryFilters);
-        const setDateZoomGranularity = useDashboardContext((c) => c.setDateZoomGranularity);
-        const setParameter = useDashboardContext((c) => c.setParameter);
-
-        const handleSelectPreset = (preset: DashboardFilterPreset) => {
-            if (preset.filters) {
-                setDashboardFilters(preset.filters);
-            }
-            if (preset.temporaryFilters) {
-                setDashboardTemporaryFilters(preset.temporaryFilters);
-            }
-            if (preset.parameters) {
-                Object.entries(preset.parameters).forEach(([key, value]) => {
-                    setParameter(key, value as any);
-                });
-            }
-            if (preset.dateZoomGranularity) {
-                setDateZoomGranularity(preset.dateZoomGranularity);
-            }
         };
         const { mutate: promoteDashboard } = usePromoteDashboardMutation();
         const {
@@ -708,12 +683,6 @@ const DashboardHeader = memo(
                                     </ActionIcon>
                                 </Tooltip>
                             )}
-
-                        {!isFullscreen && (
-                            <DashboardFilterPresets
-                                onSelectPreset={handleSelectPreset}
-                            />
-                        )}
 
                         {userCanExportData && !isFullscreen && (
                             <ShareLinkButton

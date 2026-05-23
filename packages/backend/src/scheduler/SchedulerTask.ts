@@ -93,6 +93,7 @@ import {
     ValidateProjectPayload,
     VizColumn,
     WarehouseConnectionError,
+    hasRecipientGroups,
     type Account as AccountType,
     type BatchDeliveryResult,
     type DeliveryResult,
@@ -208,12 +209,14 @@ export function buildSchedulerLogContext(args: {
     schedulerUuid?: string;
     schedulerName?: string;
     savedSqlUuid?: string | null;
+    recipientGroup?: string;
 }): NonNullable<ExecutionContextInfo['scheduler']> | null {
     const schedulerCtx: NonNullable<ExecutionContextInfo['scheduler']> = {};
     if (args.schedulerUuid) schedulerCtx.scheduler_uuid = args.schedulerUuid;
     if (args.schedulerName) schedulerCtx.scheduler_name = args.schedulerName;
     if (args.savedSqlUuid) schedulerCtx.saved_sql_uuid = args.savedSqlUuid;
     if (args.jobId) schedulerCtx.job_id = args.jobId;
+    if (args.recipientGroup) schedulerCtx.recipient_group = args.recipientGroup;
     return Object.keys(schedulerCtx).length === 0 ? null : schedulerCtx;
 }
 
@@ -252,6 +255,7 @@ export function setSchedulerJobLogContext(
         schedulerUuid?: string;
         schedulerName?: string;
         savedSqlUuid?: string | null;
+        recipientGroup?: string;
     },
     update: SchedulerLogContextUpdater = defaultSchedulerLogContextUpdater,
 ) {
@@ -430,6 +434,7 @@ export default class SchedulerTask {
         scheduler: CreateSchedulerAndTargets,
         jobId: string,
         expirationSecondsOverride?: number,
+        recipientGroup?: string,
     ): Promise<NotificationPayloadBase['page']> {
         const {
             createdBy: userUuid,
@@ -446,6 +451,10 @@ export default class SchedulerTask {
         let csvUrls;
         let pdfFile;
         let failures: PartialFailure[] | undefined;
+
+        const safeGroupSlug = recipientGroup
+            ? sanitizeGenericFileName(recipientGroup)
+            : undefined;
 
         const schedulerUuid =
             'schedulerUuid' in scheduler &&
@@ -504,7 +513,9 @@ export default class SchedulerTask {
         switch (format) {
             case SchedulerFormat.IMAGE:
                 try {
-                    const imageId = `slack-image-notification-${nanoid()}`;
+                    const imageId = `slack-image-notification-${
+                        safeGroupSlug ? `${safeGroupSlug}-` : ''
+                    }${nanoid()}`;
                     const imageOptions = isSchedulerImageOptions(
                         scheduler.options,
                     )
@@ -568,7 +579,9 @@ export default class SchedulerTask {
                 break;
             case SchedulerFormat.PDF:
                 try {
-                    const pdfId = `pdf-notification-${nanoid()}`;
+                    const pdfId = `pdf-notification-${
+                        safeGroupSlug ? `${safeGroupSlug}-` : ''
+                    }${nanoid()}`;
                     const unfurlPdf = await this.unfurlService.unfurlImage({
                         url: minimalUrl,
                         lightdashPage: pageType,
@@ -702,7 +715,11 @@ export default class SchedulerTask {
                                 SCHEDULER_POLLING_OPTIONS,
                             );
                         csvUrl = {
-                            filename: ExcelService.generateFileId(chart.name),
+                            filename: safeGroupSlug
+                                ? `${safeGroupSlug}-${ExcelService.generateFileId(
+                                      chart.name,
+                                  )}`
+                                : ExcelService.generateFileId(chart.name),
                             path: downloadResult.fileUrl,
                             localPath:
                                 downloadResult.s3FileUrl ??
@@ -1087,6 +1104,7 @@ export default class SchedulerTask {
             schedulerUuid,
             schedulerName: scheduler.name,
             savedSqlUuid: scheduler.savedSqlUuid,
+            recipientGroup: notification.recipientGroup,
         });
         this.analytics.track({
             event: 'scheduler_notification_job.started',
@@ -1148,6 +1166,7 @@ export default class SchedulerTask {
                     scheduler,
                     jobId,
                     slackExpiration,
+                    notification.recipientGroup,
                 ));
 
             const {
@@ -1463,6 +1482,7 @@ export default class SchedulerTask {
             schedulerUuid,
             schedulerName: scheduler.name,
             savedSqlUuid: scheduler.savedSqlUuid,
+            recipientGroup: notification.recipientGroup,
         });
         this.analytics.track({
             event: 'scheduler_notification_job.started',
@@ -1526,6 +1546,7 @@ export default class SchedulerTask {
                     scheduler,
                     jobId,
                     msTeamsExpiration,
+                    notification.recipientGroup,
                 ));
 
             const {
@@ -2496,6 +2517,7 @@ export default class SchedulerTask {
                     scheduler,
                     jobId,
                     emailExpiration,
+                    notification.recipientGroup,
                 ));
 
             const {
@@ -3437,6 +3459,7 @@ export default class SchedulerTask {
             projectUuid: string;
             organizationUuid: string;
             createdByUserUuid: string;
+            recipientGroup?: string;
         },
     ) {
         if (format === SchedulerFormat.GSHEETS) {
@@ -3745,6 +3768,65 @@ export default class SchedulerTask {
                 }
             }
 
+            // If the scheduler has recipient groups, treat each group as a
+            // per-group delivery with its own filters, parameters, timezone
+            // and recipients. Each group uses ONLY its own config — no fallback
+            // to the top-level scheduler filters/parameters. Fall back to a single
+            // virtual group containing the top-level targets/filters only when
+            // recipient groups are not configured.
+            type PerGroupDelivery = {
+                name: string;
+                scheduler: SchedulerAndTargets | CreateSchedulerAndTargets;
+                targets: (SchedulerAndTargets | CreateSchedulerAndTargets)['targets'];
+            };
+            let perGroupDeliveries: PerGroupDelivery[];
+            if (
+                isDashboardScheduler(scheduler) &&
+                hasRecipientGroups(scheduler) &&
+                scheduler.recipientGroups
+            ) {
+                perGroupDeliveries = scheduler.recipientGroups.map(
+                    (group, groupIndex) => {
+                        const groupScheduler = {
+                            ...scheduler,
+                            name: `${scheduler.name} - ${group.name || `Group ${groupIndex + 1}`}`,
+                            timezone: group.timezone ?? scheduler.timezone,
+                            filters: group.filters ?? [],
+                            parameters: group.parameters ?? undefined,
+                            targets: group.targets,
+                        } as SchedulerAndTargets | CreateSchedulerAndTargets;
+                        return {
+                            name: group.name || `Group ${groupIndex + 1}`,
+                            scheduler: groupScheduler,
+                            targets: group.targets,
+                        };
+                    },
+                );
+            } else {
+                perGroupDeliveries = [
+                    {
+                        name: scheduler.name,
+                        scheduler,
+                        targets: (scheduler as SchedulerAndTargets).targets,
+                    },
+                ];
+            }
+
+            const allScheduledJobs: Array<{
+                target: AnyType;
+                jobId: string;
+            }> = [];
+            const allPartialFailures: Array<
+                NonNullable<NotificationPayloadBase['page']>['failures']
+            > = [];
+
+            for (const {
+                name: groupName,
+                scheduler: groupScheduler,
+                targets: groupTargets,
+            } of perGroupDeliveries) {
+                const groupTargetsList = groupTargets;
+
             let page: NotificationPayloadBase['page'] | undefined;
             let perChannelPages:
                 | {
@@ -3754,7 +3836,7 @@ export default class SchedulerTask {
                   }
                 | undefined;
 
-            if (scheduler.format === SchedulerFormat.GSHEETS) {
+            if (groupScheduler.format === SchedulerFormat.GSHEETS) {
                 page = undefined;
             } else {
                 const {
@@ -3771,15 +3853,19 @@ export default class SchedulerTask {
                 const msTeamsExpiration =
                     expirationSecondsMsTeams ?? expirationSeconds;
 
-                const hasEmail = targets.some(
+                const hasEmail = groupTargetsList.some(
                     (t) =>
                         !isCreateSchedulerSlackTarget(t) &&
                         !isCreateSchedulerMsTeamsTarget(t) &&
                         !isCreateSchedulerGoogleChatTarget(t),
                 );
-                const hasSlack = targets.some(isCreateSchedulerSlackTarget);
-                const hasMsTeams = targets.some(isCreateSchedulerMsTeamsTarget);
-                const hasGoogleChat = targets.some(
+                const hasSlack = groupTargetsList.some(
+                    isCreateSchedulerSlackTarget,
+                );
+                const hasMsTeams = groupTargetsList.some(
+                    isCreateSchedulerMsTeamsTarget,
+                );
+                const hasGoogleChat = groupTargetsList.some(
                     isCreateSchedulerGoogleChatTarget,
                 );
 
@@ -3812,9 +3898,10 @@ export default class SchedulerTask {
                     async (accPromise, [expiration, channels]) => {
                         const acc = await accPromise;
                         const channelPage = await this.getNotificationPageData(
-                            scheduler,
+                            groupScheduler,
                             jobId,
                             expiration,
+                            groupName,
                         );
                         for (const channel of channels) {
                             acc[channel] = channelPage;
@@ -3837,12 +3924,19 @@ export default class SchedulerTask {
             const scheduledJobs =
                 await this.schedulerClient.generateJobsForSchedulerTargets(
                     scheduledTime,
-                    scheduler,
+                    groupScheduler,
                     page,
                     jobId,
-                    traceProperties,
+                    {
+                        ...traceProperties,
+                        recipientGroup: groupName,
+                    },
                     perChannelPages,
                 );
+            allScheduledJobs.push(...scheduledJobs);
+            if (page?.failures) {
+                allPartialFailures.push(...page.failures);
+            }
 
             // Create scheduled jobs for targets
             await Promise.all(
@@ -3852,7 +3946,7 @@ export default class SchedulerTask {
                     }
 
                     return this.logScheduledTarget(
-                        scheduler.format,
+                        groupScheduler.format,
                         target,
                         targetJobId,
                         schedulerUuid,
@@ -3862,13 +3956,16 @@ export default class SchedulerTask {
                             projectUuid: schedulerPayload.projectUuid,
                             organizationUuid: schedulerPayload.organizationUuid,
                             createdByUserUuid: schedulerPayload.userUuid,
+                            recipientGroup: groupName,
                         },
                     );
                 }),
             );
+            }
 
             // Use page failures directly as partialFailures for logging
-            const partialFailures = page?.failures;
+            const partialFailures =
+                allPartialFailures.length > 0 ? allPartialFailures : undefined;
 
             await this.schedulerService.logSchedulerJob({
                 task: SCHEDULER_TASKS.HANDLE_SCHEDULED_DELIVERY,
@@ -4416,7 +4513,9 @@ export default class SchedulerTask {
 
                     zipFileName = `${sanitizeGenericFileName(
                         dashboard.name,
-                    )}-${new Date().toISOString().replace(/[:.]/g, '-')}.zip`;
+                    )}${
+                        safeGroupSlug ? `-${safeGroupSlug}` : ''
+                    }-${new Date().toISOString().replace(/[:.]/g, '-')}.zip`;
 
                     await this.fileStorageClient.uploadZip(
                         fsSync.createReadStream(zipPath),
@@ -4788,6 +4887,7 @@ export default class SchedulerTask {
                 projectId: notification.projectUuid,
                 schedulerId: schedulerUuid,
                 groupId: notification.jobGroup,
+                recipientGroup: notification.recipientGroup,
                 type: 'slack',
                 targetCount: targets.length,
                 sendNow: false,
@@ -4808,6 +4908,7 @@ export default class SchedulerTask {
                 organizationUuid: notification.organizationUuid,
                 createdByUserUuid: notification.userUuid,
                 targetCount: targets.length,
+                recipientGroup: notification.recipientGroup,
             },
         });
 
@@ -5008,6 +5109,7 @@ export default class SchedulerTask {
             schedulerUuid,
             schedulerName: scheduler.name,
             savedSqlUuid: scheduler.savedSqlUuid,
+            recipientGroup: notification.recipientGroup,
         });
 
         this.analytics.track({
@@ -5020,6 +5122,7 @@ export default class SchedulerTask {
                 projectId: notification.projectUuid,
                 schedulerId: schedulerUuid,
                 groupId: notification.jobGroup,
+                recipientGroup: notification.recipientGroup,
                 type: 'email',
                 targetCount: targets.length,
                 sendNow: false,
@@ -5040,6 +5143,7 @@ export default class SchedulerTask {
                 organizationUuid: notification.organizationUuid,
                 createdByUserUuid: notification.userUuid,
                 targetCount: targets.length,
+                recipientGroup: notification.recipientGroup,
             },
         });
 
@@ -5099,6 +5203,7 @@ export default class SchedulerTask {
                     projectId: notification.projectUuid,
                     schedulerId: schedulerUuid,
                     groupId: notification.jobGroup,
+                    recipientGroup: notification.recipientGroup,
                     type: 'email',
                     targetCount: targets.length,
                     succeeded,
@@ -5119,6 +5224,7 @@ export default class SchedulerTask {
                     projectUuid: notification.projectUuid,
                     organizationUuid: notification.organizationUuid,
                     createdByUserUuid: notification.userUuid,
+                    recipientGroup: notification.recipientGroup,
                     batchResult,
                 },
             });
@@ -5134,6 +5240,7 @@ export default class SchedulerTask {
                     projectId: notification.projectUuid,
                     schedulerId: schedulerUuid,
                     groupId: notification.jobGroup,
+                    recipientGroup: notification.recipientGroup,
                     type: 'email',
                     targetCount: targets.length,
                     succeeded,
@@ -5155,6 +5262,7 @@ export default class SchedulerTask {
                     projectUuid: notification.projectUuid,
                     organizationUuid: notification.organizationUuid,
                     createdByUserUuid: notification.userUuid,
+                    recipientGroup: notification.recipientGroup,
                     error: 'All email deliveries failed',
                     batchResult,
                 },
@@ -5181,6 +5289,7 @@ export default class SchedulerTask {
                     projectId: notification.projectUuid,
                     schedulerId: schedulerUuid,
                     groupId: notification.jobGroup,
+                    recipientGroup: notification.recipientGroup,
                     type: 'email',
                     targetCount: targets.length,
                     succeeded,
@@ -5202,6 +5311,7 @@ export default class SchedulerTask {
                     projectUuid: notification.projectUuid,
                     organizationUuid: notification.organizationUuid,
                     createdByUserUuid: notification.userUuid,
+                    recipientGroup: notification.recipientGroup,
                     partialFailure: true,
                     batchResult,
                 },
@@ -5230,6 +5340,7 @@ export default class SchedulerTask {
             schedulerUuid,
             schedulerName: scheduler.name,
             savedSqlUuid: scheduler.savedSqlUuid,
+            recipientGroup: notification.recipientGroup,
         });
 
         this.analytics.track({
@@ -5242,6 +5353,7 @@ export default class SchedulerTask {
                 projectId: notification.projectUuid,
                 schedulerId: schedulerUuid,
                 groupId: notification.jobGroup,
+                recipientGroup: notification.recipientGroup,
                 type: 'msteams',
                 targetCount: targets.length,
                 sendNow: false,
@@ -5262,6 +5374,7 @@ export default class SchedulerTask {
                 organizationUuid: notification.organizationUuid,
                 createdByUserUuid: notification.userUuid,
                 targetCount: targets.length,
+                recipientGroup: notification.recipientGroup,
             },
         });
 
@@ -5322,6 +5435,7 @@ export default class SchedulerTask {
                     projectId: notification.projectUuid,
                     schedulerId: schedulerUuid,
                     groupId: notification.jobGroup,
+                    recipientGroup: notification.recipientGroup,
                     type: 'msteams',
                     targetCount: targets.length,
                     succeeded,
@@ -5342,6 +5456,7 @@ export default class SchedulerTask {
                     projectUuid: notification.projectUuid,
                     organizationUuid: notification.organizationUuid,
                     createdByUserUuid: notification.userUuid,
+                    recipientGroup: notification.recipientGroup,
                     batchResult,
                 },
             });
@@ -5357,6 +5472,7 @@ export default class SchedulerTask {
                     projectId: notification.projectUuid,
                     schedulerId: schedulerUuid,
                     groupId: notification.jobGroup,
+                    recipientGroup: notification.recipientGroup,
                     type: 'msteams',
                     targetCount: targets.length,
                     succeeded,
@@ -5378,6 +5494,7 @@ export default class SchedulerTask {
                     projectUuid: notification.projectUuid,
                     organizationUuid: notification.organizationUuid,
                     createdByUserUuid: notification.userUuid,
+                    recipientGroup: notification.recipientGroup,
                     error: 'All MS Teams deliveries failed',
                     batchResult,
                 },
@@ -5399,6 +5516,7 @@ export default class SchedulerTask {
                     projectId: notification.projectUuid,
                     schedulerId: schedulerUuid,
                     groupId: notification.jobGroup,
+                    recipientGroup: notification.recipientGroup,
                     type: 'msteams',
                     targetCount: targets.length,
                     succeeded,
@@ -5420,6 +5538,7 @@ export default class SchedulerTask {
                     projectUuid: notification.projectUuid,
                     organizationUuid: notification.organizationUuid,
                     createdByUserUuid: notification.userUuid,
+                    recipientGroup: notification.recipientGroup,
                     partialFailure: true,
                     batchResult,
                 },
@@ -5450,6 +5569,7 @@ export default class SchedulerTask {
             schedulerUuid,
             schedulerName: scheduler.name,
             savedSqlUuid: scheduler.savedSqlUuid,
+            recipientGroup: notification.recipientGroup,
         });
         this.analytics.track({
             event: 'scheduler_notification_job.started',
@@ -5504,6 +5624,7 @@ export default class SchedulerTask {
                     jobId,
                     this.lightdashConfig.persistentDownloadUrls
                         .expirationSeconds,
+                    notification.recipientGroup,
                 ));
 
             const {
@@ -5681,6 +5802,7 @@ export default class SchedulerTask {
             schedulerUuid,
             schedulerName: scheduler.name,
             savedSqlUuid: scheduler.savedSqlUuid,
+            recipientGroup: notification.recipientGroup,
         });
 
         this.analytics.track({
@@ -5693,6 +5815,7 @@ export default class SchedulerTask {
                 projectId: notification.projectUuid,
                 schedulerId: schedulerUuid,
                 groupId: notification.jobGroup,
+                recipientGroup: notification.recipientGroup,
                 type: 'googlechat',
                 targetCount: targets.length,
                 sendNow: false,
@@ -5712,6 +5835,7 @@ export default class SchedulerTask {
                 projectUuid: notification.projectUuid,
                 organizationUuid: notification.organizationUuid,
                 createdByUserUuid: notification.userUuid,
+                recipientGroup: notification.recipientGroup,
                 targetCount: targets.length,
             },
         });
@@ -5776,6 +5900,7 @@ export default class SchedulerTask {
                     projectId: notification.projectUuid,
                     schedulerId: schedulerUuid,
                     groupId: notification.jobGroup,
+                    recipientGroup: notification.recipientGroup,
                     type: 'googlechat',
                     targetCount: targets.length,
                     succeeded,
@@ -5796,6 +5921,7 @@ export default class SchedulerTask {
                     projectUuid: notification.projectUuid,
                     organizationUuid: notification.organizationUuid,
                     createdByUserUuid: notification.userUuid,
+                    recipientGroup: notification.recipientGroup,
                     batchResult,
                 },
             });
@@ -5811,6 +5937,7 @@ export default class SchedulerTask {
                     projectId: notification.projectUuid,
                     schedulerId: schedulerUuid,
                     groupId: notification.jobGroup,
+                    recipientGroup: notification.recipientGroup,
                     type: 'googlechat',
                     targetCount: targets.length,
                     succeeded,
@@ -5832,6 +5959,7 @@ export default class SchedulerTask {
                     projectUuid: notification.projectUuid,
                     organizationUuid: notification.organizationUuid,
                     createdByUserUuid: notification.userUuid,
+                    recipientGroup: notification.recipientGroup,
                     error: 'All Google Chat deliveries failed',
                     batchResult,
                 },
@@ -5853,6 +5981,7 @@ export default class SchedulerTask {
                     projectId: notification.projectUuid,
                     schedulerId: schedulerUuid,
                     groupId: notification.jobGroup,
+                    recipientGroup: notification.recipientGroup,
                     type: 'googlechat',
                     targetCount: targets.length,
                     succeeded,
@@ -5874,6 +6003,7 @@ export default class SchedulerTask {
                     projectUuid: notification.projectUuid,
                     organizationUuid: notification.organizationUuid,
                     createdByUserUuid: notification.userUuid,
+                    recipientGroup: notification.recipientGroup,
                     partialFailure: true,
                     batchResult,
                 },

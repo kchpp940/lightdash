@@ -14,12 +14,14 @@ import {
     type TableCalculation,
 } from '@lightdash/common';
 import {
+    ActionIcon,
     Anchor,
     Badge,
     Box,
     Button,
     Checkbox,
     Collapse,
+    Divider,
     Group,
     HoverCard,
     Input,
@@ -41,7 +43,10 @@ import {
     IconHelpCircle,
     IconMail,
     IconPercentage,
+    IconPlus,
     IconSettings,
+    IconTrash,
+    IconUsers,
 } from '@tabler/icons-react';
 import isEqual from 'lodash/isEqual';
 import { useMemo, useState, type FC } from 'react';
@@ -58,7 +63,10 @@ import { useProject } from '../../../../hooks/useProject';
 import { useServerFeatureFlag } from '../../../../hooks/useServerOrClientFeatureFlag';
 import SlackSvg from '../../../../svgs/slack.svg?react';
 import { Limit, SlackStates, Values } from '../types';
-import { useSchedulerFormContext } from './schedulerFormContext';
+import {
+    createEmptyRecipientGroup,
+    useSchedulerFormContext,
+} from './schedulerFormContext';
 import { SchedulerFormGoogleChatInput } from './SchedulerFormGoogleChatInput';
 import { SchedulerFormMicrosoftTeamsInput } from './SchedulerFormMicrosoftTeamsInput';
 import { SchedulerFormSlackError } from './SchedulerFormSlackError';
@@ -601,156 +609,396 @@ export const SchedulerFormSetupTab: FC<Props> = ({
             )}
 
             <Input.Wrapper label="Destinations">
-                <Stack>
-                    <Group wrap="nowrap">
-                        <MantineIcon
-                            icon={IconMail}
-                            size="xl"
-                            color="ldGray.7"
+                {isDashboardTabsAvailable && (
+                    <Stack mb="sm">
+                        <Checkbox
+                            size="xs"
+                            label={
+                                <Group gap="xs">
+                                    <MantineIcon icon={IconUsers} size="sm" />
+                                    <Text>
+                                        Use recipient groups (each group has
+                                        its own filters, parameters and
+                                        recipients)
+                                    </Text>
+                                </Group>
+                            }
+                            checked={!!form.values.useRecipientGroups}
+                            onChange={(e) => {
+                                form.setFieldValue(
+                                    'useRecipientGroups',
+                                    e.target.checked,
+                                );
+                                if (
+                                    e.target.checked &&
+                                    (!form.values.recipientGroups ||
+                                        form.values.recipientGroups.length === 0)
+                                ) {
+                                    form.setFieldValue('recipientGroups', [
+                                        createEmptyRecipientGroup(0),
+                                    ]);
+                                }
+                            }}
                         />
-                        <HoverCard
-                            disabled={!isAddEmailDisabled}
-                            width={300}
-                            position="bottom-start"
-                            shadow="md"
-                        >
-                            <HoverCard.Target>
-                                <Box w="100%">
-                                    <TagsInput
-                                        radius="md"
-                                        clearable
-                                        error={emailValidationError || null}
-                                        placeholder="Enter email addresses"
-                                        disabled={isAddEmailDisabled}
-                                        value={form.values.emailTargets || []}
-                                        allowDuplicates={false}
-                                        splitChars={[',', ' ']}
-                                        onBlur={() =>
-                                            setEmailValidationError(undefined)
-                                        }
-                                        onChange={(val: string[]) => {
-                                            const added = val.filter(
-                                                (v) =>
-                                                    !(
-                                                        form.values
-                                                            .emailTargets || []
-                                                    ).includes(v),
-                                            );
-                                            const invalid = added.find(
-                                                (v) => !validateEmail(v),
-                                            );
+                    </Stack>
+                )}
 
-                                            if (invalid) {
-                                                setEmailValidationError(
-                                                    `'${invalid}' doesn't appear to be an email address`,
-                                                );
-                                                // Only add the valid ones from the new set
-                                                form.setFieldValue(
-                                                    'emailTargets',
-                                                    val.filter(validateEmail),
-                                                );
-                                                return;
-                                            }
-
-                                            setEmailValidationError(undefined);
-                                            form.setFieldValue(
-                                                'emailTargets',
-                                                val,
-                                            );
+                <Stack>
+                    {form.values.useRecipientGroups ? (
+                        <Stack gap="lg">
+                            {(form.values.recipientGroups || []).map(
+                                (group, idx) => (
+                                    <Box
+                                        key={`recipient-group-${idx}`}
+                                        p="md"
+                                        style={{
+                                            border: '1px solid #e5e7eb',
+                                            borderRadius: 8,
                                         }}
-                                    />
-                                </Box>
-                            </HoverCard.Target>
-                            <HoverCard.Dropdown>
-                                <>
-                                    <Text fz="xs" fw={500}>
-                                        No Email integration found.
-                                    </Text>
-                                    <Text fz="xs">
-                                        To create an email scheduled delivery,
-                                        you need to add
-                                        <Anchor
-                                            fz="xs"
-                                            fw={500}
-                                            target="_blank"
-                                            href="https://docs.lightdash.com/self-host/customize-deployment/configure-smtp-for-lightdash-email-notifications"
+                                    >
+                                        <Group position="apart" mb="sm">
+                                            <Group>
+                                                <MantineIcon
+                                                    icon={IconUsers}
+                                                    color="blue.5"
+                                                />
+                                                <TextInput
+                                                    size="xs"
+                                                    w={200}
+                                                    placeholder="Group name"
+                                                    value={group.name}
+                                                    onChange={(e) =>
+                                                        form.setFieldValue(
+                                                            `recipientGroups.${idx}.name`,
+                                                            e.target.value,
+                                                        )
+                                                    }
+                                                />
+                                            </Group>
+                                            <ActionIcon
+                                                size="xs"
+                                                color="red"
+                                                onClick={() => {
+                                                    const next = [
+                                                        ...(form.values
+                                                            .recipientGroups ||
+                                                            []),
+                                                    ];
+                                                    next.splice(idx, 1);
+                                                    form.setFieldValue(
+                                                        'recipientGroups',
+                                                        next,
+                                                    );
+                                                }}
+                                                disabled={
+                                                    (form.values
+                                                        .recipientGroups || [])
+                                                        .length <= 1
+                                                }
+                                            >
+                                                <MantineIcon icon={IconTrash} />
+                                            </ActionIcon>
+                                        </Group>
+                                        <Group mb="sm">
+                                            <TimeZonePicker
+                                                size="xs"
+                                                style={{ flexGrow: 1 }}
+                                                placeholder="Group timezone (optional, overrides scheduler)"
+                                                searchable
+                                                clearable
+                                                variant="default"
+                                                value={group.timezone}
+                                                onChange={(tz) =>
+                                                    form.setFieldValue(
+                                                        `recipientGroups.${idx}.timezone`,
+                                                        tz,
+                                                    )
+                                                }
+                                            />
+                                        </Group>
+                                        <Stack gap="xs">
+                                            <Text
+                                                size="xs"
+                                                fw={500}
+                                                c="ldGray.7"
+                                            >
+                                                Email recipients
+                                            </Text>
+                                            <TagsInput
+                                                size="xs"
+                                                radius="md"
+                                                clearable
+                                                placeholder="Enter email addresses"
+                                                disabled={isAddEmailDisabled}
+                                                value={group.emailTargets || []}
+                                                allowDuplicates={false}
+                                                splitChars={[',', ' ']}
+                                                onChange={(val: string[]) =>
+                                                    form.setFieldValue(
+                                                        `recipientGroups.${idx}.emailTargets`,
+                                                        val,
+                                                    )
+                                                }
+                                            />
+                                        </Stack>
+                                        <Stack gap="xs" mt="sm">
+                                            <Text
+                                                size="xs"
+                                                fw={500}
+                                                c="ldGray.7"
+                                            >
+                                                Slack channels
+                                            </Text>
+                                            <SlackChannelSelect
+                                                multiple
+                                                size="xs"
+                                                placeholder="Search slack channels"
+                                                value={group.slackTargets}
+                                                disabled={isAddSlackDisabled}
+                                                includeDms
+                                                includeGroups
+                                                onChange={(val) =>
+                                                    form.setFieldValue(
+                                                        `recipientGroups.${idx}.slackTargets`,
+                                                        val,
+                                                    )
+                                                }
+                                            />
+                                        </Stack>
+                                        {health.data?.hasMicrosoftTeams && (
+                                            <Stack gap="xs" mt="sm">
+                                                <Text
+                                                    size="xs"
+                                                    fw={500}
+                                                    c="ldGray.7"
+                                                >
+                                                    Microsoft Teams webhooks
+                                                </Text>
+                                                <SchedulerFormMicrosoftTeamsInput
+                                                    msTeamTargets={
+                                                        group.msTeamsTargets
+                                                    }
+                                                    onChange={(val: string[]) =>
+                                                        form.setFieldValue(
+                                                            `recipientGroups.${idx}.msTeamsTargets`,
+                                                            val,
+                                                        )
+                                                    }
+                                                />
+                                            </Stack>
+                                        )}
+                                        {isGoogleChatEnabled && (
+                                            <Stack gap="xs" mt="sm">
+                                                <Text
+                                                    size="xs"
+                                                    fw={500}
+                                                    c="ldGray.7"
+                                                >
+                                                    Google Chat webhooks
+                                                </Text>
+                                                <SchedulerFormGoogleChatInput
+                                                    googleChatTargets={
+                                                        group.googleChatTargets
+                                                    }
+                                                    onChange={(val: string[]) =>
+                                                        form.setFieldValue(
+                                                            `recipientGroups.${idx}.googleChatTargets`,
+                                                            val,
+                                                        )
+                                                    }
+                                                />
+                                            </Stack>
+                                        )}
+                                        <Text
+                                            size="xs"
+                                            c="dimmed"
+                                            mt="sm"
+                                            italic
                                         >
-                                            {' '}
-                                            SMTP environment variables{' '}
-                                        </Anchor>
-                                        to your Lightdash instance
-                                    </Text>
-                                </>
-                            </HoverCard.Dropdown>
-                        </HoverCard>
-                    </Group>
-                    <Stack
-                        gap="xs"
-                        mb={
-                            health.data?.hasMicrosoftTeams ||
-                            isGoogleChatEnabled
-                                ? '0'
-                                : 'sm'
-                        }
-                    >
-                        <Group wrap="nowrap" align="flex-start">
-                            <Box pt="xxs">
-                                <SlackSvg
-                                    style={{
-                                        margin: '5px 2px',
-                                        width: '20px',
-                                        height: '20px',
-                                    }}
-                                />
-                            </Box>
-                            <HoverCard
-                                disabled={!isAddSlackDisabled}
-                                width={300}
-                                position="bottom-start"
-                                shadow="md"
+                                            Filters and parameters for this
+                                            group are configured on the next
+                                            tabs.
+                                        </Text>
+                                    </Box>
+                                ),
+                            )}
+                            <Button
+                                size="xs"
+                                variant="subtle"
+                                leftSection={<MantineIcon icon={IconPlus} />}
+                                onClick={() => {
+                                    const next = [
+                                        ...(form.values.recipientGroups || []),
+                                        createEmptyRecipientGroup(
+                                            (form.values.recipientGroups || [])
+                                                .length,
+                                        ),
+                                    ];
+                                    form.setFieldValue(
+                                        'recipientGroups',
+                                        next,
+                                    );
+                                }}
                             >
-                                <HoverCard.Target>
-                                    <Box w="100%">
-                                        <SlackChannelSelect
-                                            multiple
-                                            size="sm"
-                                            placeholder="Search slack channels"
-                                            value={form.values.slackTargets}
-                                            disabled={isAddSlackDisabled}
-                                            includeDms
-                                            includeGroups
-                                            onChange={(val) => {
-                                                form.setFieldValue(
-                                                    'slackTargets',
-                                                    val,
-                                                );
+                                Add recipient group
+                            </Button>
+                        </Stack>
+                    ) : (
+                        <>
+                            <Group wrap="nowrap">
+                                <MantineIcon
+                                    icon={IconMail}
+                                    size="xl"
+                                    color="ldGray.7"
+                                />
+                                <HoverCard
+                                    disabled={!isAddEmailDisabled}
+                                    width={300}
+                                    position="bottom-start"
+                                    shadow="md"
+                                >
+                                    <HoverCard.Target>
+                                        <Box w="100%">
+                                            <TagsInput
+                                                radius="md"
+                                                clearable
+                                                error={emailValidationError || null}
+                                                placeholder="Enter email addresses"
+                                                disabled={isAddEmailDisabled}
+                                                value={form.values.emailTargets || []}
+                                                allowDuplicates={false}
+                                                splitChars={[',', ' ']}
+                                                onBlur={() =>
+                                                    setEmailValidationError(undefined)
+                                                }
+                                                onChange={(val: string[]) => {
+                                                    const added = val.filter(
+                                                        (v) =>
+                                                            !(
+                                                                form.values
+                                                                    .emailTargets || []
+                                                            ).includes(v),
+                                                    );
+                                                    const invalid = added.find(
+                                                        (v) => !validateEmail(v),
+                                                    );
+
+                                                    if (invalid) {
+                                                        setEmailValidationError(
+                                                            `'${invalid}' doesn't appear to be an email address`,
+                                                        );
+                                                        // Only add the valid ones from the new set
+                                                        form.setFieldValue(
+                                                            'emailTargets',
+                                                            val.filter(validateEmail),
+                                                        );
+                                                        return;
+                                                    }
+
+                                                    setEmailValidationError(undefined);
+                                                    form.setFieldValue(
+                                                        'emailTargets',
+                                                        val,
+                                                    );
+                                                }}
+                                            />
+                                        </Box>
+                                    </HoverCard.Target>
+                                    <HoverCard.Dropdown>
+                                        <>
+                                            <Text fz="xs" fw={500}>
+                                                No Email integration found.
+                                            </Text>
+                                            <Text fz="xs">
+                                                To create an email scheduled
+                                                delivery, you need to add
+                                                <Anchor
+                                                    fz="xs"
+                                                    fw={500}
+                                                    target="_blank"
+                                                    href="https://docs.lightdash.com/self-host/customize-deployment/configure-smtp-for-lightdash-email-notifications"
+                                                >
+                                                    {' '}
+                                                    SMTP environment variables{' '}
+                                                </Anchor>
+                                                to your Lightdash instance
+                                            </Text>
+                                        </>
+                                    </HoverCard.Dropdown>
+                                </HoverCard>
+                            </Group>
+                            <Stack
+                                gap="xs"
+                                mb={
+                                    health.data?.hasMicrosoftTeams ||
+                                    isGoogleChatEnabled
+                                        ? '0'
+                                        : 'sm'
+                                }
+                            >
+                                <Group wrap="nowrap" align="flex-start">
+                                    <Box pt="xxs">
+                                        <SlackSvg
+                                            style={{
+                                                margin: '5px 2px',
+                                                width: '20px',
+                                                height: '20px',
                                             }}
                                         />
                                     </Box>
-                                </HoverCard.Target>
-                                <HoverCard.Dropdown>
-                                    <SchedulerFormSlackError
-                                        slackState={slackState}
-                                    />
-                                </HoverCard.Dropdown>
-                            </HoverCard>
-                        </Group>
-                    </Stack>
-                    {health.data?.hasMicrosoftTeams && (
-                        <SchedulerFormMicrosoftTeamsInput
-                            msTeamTargets={form.values.msTeamsTargets}
-                            onChange={(val: string[]) => {
-                                form.setFieldValue('msTeamsTargets', val);
-                            }}
-                        />
-                    )}
-                    {isGoogleChatEnabled && (
-                        <SchedulerFormGoogleChatInput
-                            googleChatTargets={form.values.googleChatTargets}
-                            onChange={(val: string[]) => {
-                                form.setFieldValue('googleChatTargets', val);
-                            }}
-                        />
+                                    <HoverCard
+                                        disabled={!isAddSlackDisabled}
+                                        width={300}
+                                        position="bottom-start"
+                                        shadow="md"
+                                    >
+                                        <HoverCard.Target>
+                                            <Box w="100%">
+                                                <SlackChannelSelect
+                                                    multiple
+                                                    size="sm"
+                                                    placeholder="Search slack channels"
+                                                    value={form.values.slackTargets}
+                                                    disabled={isAddSlackDisabled}
+                                                    includeDms
+                                                    includeGroups
+                                                    onChange={(val) => {
+                                                        form.setFieldValue(
+                                                            'slackTargets',
+                                                            val,
+                                                        );
+                                                    }}
+                                                />
+                                            </Box>
+                                        </HoverCard.Target>
+                                        <HoverCard.Dropdown>
+                                            <SchedulerFormSlackError
+                                                slackState={slackState}
+                                            />
+                                        </HoverCard.Dropdown>
+                                    </HoverCard>
+                                </Group>
+                            </Stack>
+                            {health.data?.hasMicrosoftTeams && (
+                                <SchedulerFormMicrosoftTeamsInput
+                                    msTeamTargets={form.values.msTeamsTargets}
+                                    onChange={(val: string[]) => {
+                                        form.setFieldValue('msTeamsTargets', val);
+                                    }}
+                                />
+                            )}
+                            {isGoogleChatEnabled && (
+                                <SchedulerFormGoogleChatInput
+                                    googleChatTargets={form.values.googleChatTargets}
+                                    onChange={(val: string[]) => {
+                                        form.setFieldValue(
+                                            'googleChatTargets',
+                                            val,
+                                        );
+                                    }}
+                                />
+                            )}
+                        </>
                     )}
                 </Stack>
             </Input.Wrapper>

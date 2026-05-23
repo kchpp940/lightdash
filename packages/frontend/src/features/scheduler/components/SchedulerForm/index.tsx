@@ -8,7 +8,7 @@ import {
     type SchedulerAndTargets,
 } from '@lightdash/common';
 import { Badge, Group, Tabs, Text } from '@mantine-8/core';
-import { type FC } from 'react';
+import { useCallback, type FC } from 'react';
 import { useSchedulerFormContext } from './schedulerFormContext';
 import { SchedulerFormCustomizationTab } from './SchedulerFormCustomizationTab';
 import { SchedulerFormFiltersTab } from './SchedulerFormFiltersTab';
@@ -55,6 +55,24 @@ const SchedulerForm: FC<Props> = ({
     const form = useSchedulerFormContext();
 
     const isDashboard = dashboard !== undefined;
+
+    const handleRecipientGroupChange = useCallback(
+        (
+            index: number,
+            updates: Partial<import('./schedulerFormContext').SchedulerFormRecipientGroup>,
+        ) => {
+            const currentGroups = form.values.recipientGroups || [];
+            const updatedGroups = [...currentGroups];
+            if (updatedGroups[index]) {
+                updatedGroups[index] = {
+                    ...updatedGroups[index],
+                    ...updates,
+                };
+                form.setFieldValue('recipientGroups', updatedGroups);
+            }
+        },
+        [form],
+    );
 
     const requiredFiltersWithoutValues = (form.values.filters ?? []).filter(
         (filter) =>
@@ -153,6 +171,15 @@ const SchedulerForm: FC<Props> = ({
                                         schedulerFilters,
                                     );
                                 }}
+                                useRecipientGroups={
+                                    !!form.values.useRecipientGroups
+                                }
+                                recipientGroups={
+                                    form.values.recipientGroups || []
+                                }
+                                onRecipientGroupChange={
+                                    handleRecipientGroupChange
+                                }
                             />
                         </Tabs.Panel>
 
@@ -171,6 +198,15 @@ const SchedulerForm: FC<Props> = ({
                                         schedulerParameters,
                                     );
                                 }}
+                                useRecipientGroups={
+                                    !!form.values.useRecipientGroups
+                                }
+                                recipientGroups={
+                                    form.values.recipientGroups || []
+                                }
+                                onRecipientGroupChange={
+                                    handleRecipientGroupChange
+                                }
                             />
                         </Tabs.Panel>
                     </>

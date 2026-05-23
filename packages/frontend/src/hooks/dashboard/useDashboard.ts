@@ -3,11 +3,9 @@ import {
     type ApiError,
     type ApiJobScheduledResponse,
     type CreateDashboard,
-    type CreateDashboardFilterPreset,
     type CreateDashboardWithCharts,
     type Dashboard,
     type DashboardAvailableFilters,
-    type DashboardFilterPreset,
     type DashboardFilters,
     type DashboardHistory,
     type DashboardTile,
@@ -15,7 +13,6 @@ import {
     type DateGranularity,
     type SavedChartsInfoForDashboardAvailableFilters,
     type UpdateDashboard,
-    type UpdateDashboardFilterPreset,
 } from '@lightdash/common';
 import { IconArrowRight } from '@tabler/icons-react';
 import {
@@ -799,181 +796,4 @@ export const appendNewTilesToBottom = <T extends Pick<DashboardTile, 'y'>>(
     })); //add to the bottom
 
     return [...(existingTiles ?? []), ...reorderedTiles];
-};
-
-const getDashboardFilterPresets = async (
-    projectUuid: string,
-    dashboardUuid: string,
-): Promise<DashboardFilterPreset[]> =>
-    lightdashApi<DashboardFilterPreset[]>({
-        url: `/projects/${projectUuid}/dashboards/${dashboardUuid}/filter-presets`,
-        version: 'v2',
-        method: 'GET',
-        body: undefined,
-    });
-
-const createDashboardFilterPreset = async (
-    projectUuid: string,
-    dashboardUuid: string,
-    data: CreateDashboardFilterPreset,
-): Promise<DashboardFilterPreset> =>
-    lightdashApi<DashboardFilterPreset>({
-        url: `/projects/${projectUuid}/dashboards/${dashboardUuid}/filter-presets`,
-        version: 'v2',
-        method: 'POST',
-        body: JSON.stringify(data),
-    });
-
-const updateDashboardFilterPreset = async (
-    projectUuid: string,
-    dashboardUuid: string,
-    presetUuid: string,
-    data: UpdateDashboardFilterPreset,
-): Promise<DashboardFilterPreset> =>
-    lightdashApi<DashboardFilterPreset>({
-        url: `/projects/${projectUuid}/dashboards/${dashboardUuid}/filter-presets/${presetUuid}`,
-        version: 'v2',
-        method: 'PATCH',
-        body: JSON.stringify(data),
-    });
-
-const deleteDashboardFilterPreset = async (
-    projectUuid: string,
-    dashboardUuid: string,
-    presetUuid: string,
-): Promise<void> =>
-    lightdashApi<void>({
-        url: `/projects/${projectUuid}/dashboards/${dashboardUuid}/filter-presets/${presetUuid}`,
-        version: 'v2',
-        method: 'DELETE',
-        body: undefined,
-    });
-
-export const useDashboardFilterPresets = (
-    projectUuid: string | undefined,
-    dashboardUuid: string | undefined,
-) =>
-    useQuery<DashboardFilterPreset[], ApiError>({
-        queryKey: ['dashboard_filter_presets', projectUuid, dashboardUuid],
-        queryFn: () =>
-            getDashboardFilterPresets(projectUuid!, dashboardUuid!),
-        enabled:
-            projectUuid !== undefined && dashboardUuid !== undefined,
-        retry: false,
-    });
-
-export const useCreateDashboardFilterPresetMutation = (
-    projectUuid: string | undefined,
-    dashboardUuid: string | undefined,
-) => {
-    const queryClient = useQueryClient();
-    const { showToastSuccess, showToastApiError } = useToaster();
-    return useMutation<
-        DashboardFilterPreset,
-        ApiError,
-        CreateDashboardFilterPreset
-    >(
-        (data) =>
-            projectUuid && dashboardUuid
-                ? createDashboardFilterPreset(projectUuid, dashboardUuid, data)
-                : Promise.reject(),
-        {
-            mutationKey: ['create_dashboard_filter_preset'],
-            onSuccess: async () => {
-                await queryClient.invalidateQueries([
-                    'dashboard_filter_presets',
-                    projectUuid,
-                    dashboardUuid,
-                ]);
-                showToastSuccess({
-                    title: 'Preset saved successfully',
-                });
-            },
-            onError: ({ error }) => {
-                showToastApiError({
-                    title: 'Failed to save preset',
-                    apiError: error,
-                });
-            },
-        },
-    );
-};
-
-export const useUpdateDashboardFilterPresetMutation = (
-    projectUuid: string | undefined,
-    dashboardUuid: string | undefined,
-) => {
-    const queryClient = useQueryClient();
-    const { showToastSuccess, showToastApiError } = useToaster();
-    return useMutation<
-        DashboardFilterPreset,
-        ApiError,
-        { presetUuid: string; data: UpdateDashboardFilterPreset }
-    >(
-        ({ presetUuid, data }) =>
-            projectUuid && dashboardUuid
-                ? updateDashboardFilterPreset(
-                      projectUuid,
-                      dashboardUuid,
-                      presetUuid,
-                      data,
-                  )
-                : Promise.reject(),
-        {
-            mutationKey: ['update_dashboard_filter_preset'],
-            onSuccess: async () => {
-                await queryClient.invalidateQueries([
-                    'dashboard_filter_presets',
-                    projectUuid,
-                    dashboardUuid,
-                ]);
-                showToastSuccess({
-                    title: 'Preset updated successfully',
-                });
-            },
-            onError: ({ error }) => {
-                showToastApiError({
-                    title: 'Failed to update preset',
-                    apiError: error,
-                });
-            },
-        },
-    );
-};
-
-export const useDeleteDashboardFilterPresetMutation = (
-    projectUuid: string | undefined,
-    dashboardUuid: string | undefined,
-) => {
-    const queryClient = useQueryClient();
-    const { showToastSuccess, showToastApiError } = useToaster();
-    return useMutation<void, ApiError, string>(
-        (presetUuid) =>
-            projectUuid && dashboardUuid
-                ? deleteDashboardFilterPreset(
-                      projectUuid,
-                      dashboardUuid,
-                      presetUuid,
-                  )
-                : Promise.reject(),
-        {
-            mutationKey: ['delete_dashboard_filter_preset'],
-            onSuccess: async () => {
-                await queryClient.invalidateQueries([
-                    'dashboard_filter_presets',
-                    projectUuid,
-                    dashboardUuid,
-                ]);
-                showToastSuccess({
-                    title: 'Preset deleted successfully',
-                });
-            },
-            onError: ({ error }) => {
-                showToastApiError({
-                    title: 'Failed to delete preset',
-                    apiError: error,
-                });
-            },
-        },
-    );
 };

@@ -2,7 +2,6 @@ import {
     applyDimensionOverrides,
     compressDashboardFiltersToParam,
     convertDashboardFiltersParamToDashboardFilters,
-    DashboardFilterPreset,
     DashboardTileTypes,
     DateGranularity,
     FilterInteractivityValues,
@@ -64,7 +63,6 @@ import {
     hasSavedFiltersOverrides,
     useSavedDashboardFiltersOverrides,
 } from '../../hooks/useSavedDashboardFiltersOverrides';
-import { lightdashApi } from '../../api';
 import DashboardContext from './context';
 import DashboardTileStatusProvider from './DashboardTileStatusProvider';
 import useDashboardContext from './useDashboardContext';
@@ -230,10 +228,6 @@ const DashboardProviderInner: React.FC<DashboardProviderProps> = ({
             setIsAddFilterDisabled(true);
         }
     }, [dashboard]);
-
-    const [activePresetUuid, setActivePresetUuid] = useState<
-        string | undefined
-    >(undefined);
 
     const [parameterDefinitions, setParameterDefinitions] =
         useState<ParameterDefinitions>({});
@@ -566,35 +560,6 @@ const DashboardProviderInner: React.FC<DashboardProviderProps> = ({
             );
         }
     }, [dateZoomGranularity, search, navigate, pathname, embed.mode]);
-
-    // Sync presetUuid to URL
-    useEffect(() => {
-        if (embed.mode === 'sdk') {
-            return;
-        }
-
-        const currentParams = new URLSearchParams(search);
-        const newParams = new URLSearchParams(search);
-
-        if (activePresetUuid === undefined) {
-            newParams.delete('preset');
-        } else {
-            newParams.set('preset', activePresetUuid);
-        }
-
-        const currentSearch = currentParams.toString();
-        const newSearch = newParams.toString();
-
-        if (currentSearch !== newSearch) {
-            void navigate(
-                {
-                    pathname,
-                    search: newSearch.toString(),
-                },
-                { replace: true },
-            );
-        }
-    }, [activePresetUuid, search, navigate, pathname, embed.mode]);
 
     const {
         overridesForSavedDashboardFilters,
@@ -1094,62 +1059,6 @@ const DashboardProviderInner: React.FC<DashboardProviderProps> = ({
             }
         }
     });
-
-    // Apply filter preset from URL on initial load
-    const hasAppliedPresetRef = useRef(false);
-    useEffect(() => {
-        if (hasAppliedPresetRef.current) return;
-        if (!projectUuid || !dashboardUuid) return;
-
-        const searchParams = new URLSearchParams(search);
-        const presetUuid = searchParams.get('preset');
-        if (!presetUuid) return;
-
-        hasAppliedPresetRef.current = true;
-        setActivePresetUuid(presetUuid);
-
-        lightdashApi<DashboardFilterPreset>({
-            url: `/projects/${projectUuid}/dashboards/${dashboardUuid}/filter-presets/${presetUuid}`,
-            version: 'v2',
-            method: 'GET',
-            body: undefined,
-        })
-            .then((preset) => {
-                if (preset.filters) {
-                    setDashboardFilters(preset.filters);
-                }
-                if (preset.temporaryFilters) {
-                    setDashboardTemporaryFilters(preset.temporaryFilters);
-                }
-                if (preset.parameters) {
-                    Object.entries(preset.parameters).forEach(
-                        ([key, value]) => {
-                            setParameter(key, value as any);
-                        },
-                    );
-                }
-                if (preset.dateZoomGranularity) {
-                    setDateZoomGranularity(preset.dateZoomGranularity);
-                }
-            })
-            .catch(() => {
-                showToastWarning({
-                    title: 'Could not restore filter preset',
-                    subtitle:
-                        'The preset link appears to be invalid or the preset has been deleted.',
-                });
-                setActivePresetUuid(undefined);
-            });
-    }, [
-        projectUuid,
-        dashboardUuid,
-        search,
-        setDashboardFilters,
-        setDashboardTemporaryFilters,
-        setParameter,
-        setDateZoomGranularity,
-        showToastWarning,
-    ]);
 
     // Apply default date zoom granularity when dashboard loads (if no URL override).
     // Uses a ref for `search` so URL changes don't re-trigger this effect —
@@ -1669,8 +1578,6 @@ const DashboardProviderInner: React.FC<DashboardProviderProps> = ({
         addParameterDefinitions,
         refreshDashboardVersion,
         isRefreshingDashboardVersion,
-        activePresetUuid,
-        setActivePresetUuid,
     };
     return (
         <DashboardContext.Provider value={value}>

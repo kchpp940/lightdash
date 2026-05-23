@@ -9,6 +9,7 @@ import {
     SchedulerFormat,
     ThresholdOperator,
     type CreateSchedulerAndTargetsWithoutIds,
+    type CreateSchedulerRecipientGroup,
     type CreateSchedulerTarget,
     type Dashboard,
     type DashboardFilterRule,
@@ -16,10 +17,22 @@ import {
     type SchedulerAndTargets,
     type SchedulerCsvOptions,
     type SchedulerImageOptions,
+    type SchedulerRecipientGroup,
 } from '@lightdash/common';
 import { createFormContext } from '@mantine/form';
 import intersection from 'lodash/intersection';
 import { Limit, Values } from '../types';
+
+export interface SchedulerFormRecipientGroup {
+    name: string;
+    timezone?: string;
+    emailTargets: string[];
+    slackTargets: string[];
+    msTeamsTargets: string[];
+    googleChatTargets: string[];
+    filters?: DashboardFilterRule[];
+    parameters?: ParametersValuesMap;
+}
 
 export interface SchedulerFormValues {
     name: string;
@@ -50,6 +63,8 @@ export interface SchedulerFormValues {
     }>;
     includeLinks: boolean;
     notificationFrequency?: NotificationFrequency;
+    useRecipientGroups: boolean;
+    recipientGroups: SchedulerFormRecipientGroup[];
 }
 
 const [SchedulerFormProvider, useSchedulerFormContext, useSchedulerForm] =
@@ -81,6 +96,8 @@ export const DEFAULT_VALUES: SchedulerFormValues = {
     selectedTabs: null,
     thresholds: [],
     includeLinks: true,
+    useRecipientGroups: false,
+    recipientGroups: [],
 };
 
 export const DEFAULT_VALUES_ALERT: SchedulerFormValues = {
@@ -96,6 +113,19 @@ export const DEFAULT_VALUES_ALERT: SchedulerFormValues = {
     ],
     notificationFrequency: NotificationFrequency.ONCE,
 };
+
+export const createEmptyRecipientGroup = (
+    index: number,
+): SchedulerFormRecipientGroup => ({
+    name: `Group ${index + 1}`,
+    timezone: undefined,
+    emailTargets: [],
+    slackTargets: [],
+    msTeamsTargets: [],
+    googleChatTargets: [],
+    filters: [],
+    parameters: undefined,
+});
 
 export const getSelectedTabsForDashboardScheduler = (
     schedulerData: SchedulerAndTargets,
@@ -160,6 +190,41 @@ export const getFormValuesFromScheduler = (
         }
     });
 
+    const storedRecipientGroups: SchedulerRecipientGroup[] | undefined =
+        isDashboardScheduler(schedulerData)
+            ? (schedulerData as DashboardScheduler).recipientGroups
+            : undefined;
+
+    const formRecipientGroups: SchedulerFormRecipientGroup[] = (
+        storedRecipientGroups || []
+    ).map((group) => {
+        const gEmailTargets: string[] = [];
+        const gSlackTargets: string[] = [];
+        const gMsTeamsTargets: string[] = [];
+        const gGoogleChatTargets: string[] = [];
+        group.targets.forEach((target) => {
+            if (isSlackTarget(target)) {
+                gSlackTargets.push(target.channel);
+            } else if (isCreateSchedulerGoogleChatTarget(target)) {
+                gGoogleChatTargets.push(target.googleChatWebhook);
+            } else if (isCreateSchedulerMsTeamsTarget(target)) {
+                gMsTeamsTargets.push(target.webhook);
+            } else if ('recipient' in target) {
+                gEmailTargets.push(target.recipient);
+            }
+        });
+        return {
+            name: group.name,
+            timezone: group.timezone,
+            emailTargets: gEmailTargets,
+            slackTargets: gSlackTargets,
+            msTeamsTargets: gMsTeamsTargets,
+            googleChatTargets: gGoogleChatTargets,
+            filters: group.filters,
+            parameters: group.parameters,
+        };
+    });
+
     return {
         name: schedulerData.name,
         message: schedulerData.message,
@@ -180,6 +245,8 @@ export const getFormValuesFromScheduler = (
         thresholds: schedulerData.thresholds,
         notificationFrequency: schedulerData.notificationFrequency,
         includeLinks: schedulerData.includeLinks !== false,
+        useRecipientGroups: formRecipientGroups.length > 0,
+        recipientGroups: formRecipientGroups,
     };
 };
 
@@ -238,6 +305,39 @@ export const transformFormValues = (
         ...googleChatTargets,
     ];
 
+    const isDashboard = resourceType === 'dashboard';
+    const useGroups =
+        isDashboard &&
+        values.useRecipientGroups &&
+        Array.isArray(values.recipientGroups) &&
+        values.recipientGroups.length > 0;
+
+    const recipientGroups: CreateSchedulerRecipientGroup[] | undefined =
+        useGroups
+            ? values.recipientGroups.map((group) => ({
+                  name: group.name,
+                  timezone: group.timezone,
+                  filters: group.filters,
+                  parameters: group.parameters,
+                  targets: [
+                      ...(group.emailTargets || []).map((email: string) => ({
+                          recipient: email,
+                      })),
+                      ...(group.slackTargets || []).map((channelId: string) => ({
+                          channel: channelId,
+                      })),
+                      ...(group.msTeamsTargets || []).map((webhook: string) => ({
+                          webhook,
+                      })),
+                      ...(group.googleChatTargets || []).map(
+                          (googleChatWebhook: string) => ({
+                              googleChatWebhook,
+                          }),
+                      ),
+                  ],
+              }))
+            : undefined;
+
     return {
         name: values.name,
         message: values.message,
@@ -248,11 +348,12 @@ export const transformFormValues = (
         targets,
         appUuid: null,
         appName: null,
-        ...(resourceType === 'dashboard' && {
+        ...(isDashboard && {
             filters: values.filters,
             parameters: values.parameters,
             customViewportWidth: values.customViewportWidth,
             selectedTabs: values.selectedTabs,
+            recipientGroups,
         }),
         thresholds: values.thresholds,
         enabled: true,
