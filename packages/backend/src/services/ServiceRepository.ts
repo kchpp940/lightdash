@@ -24,7 +24,6 @@ import { DeployService } from './DeployService';
 import { DownloadFileService } from './DownloadFileService/DownloadFileService';
 import { FavoritesService } from './FavoritesService/FavoritesService';
 import { FeatureFlagService } from './FeatureFlag/FeatureFlagService';
-import { ExportPipelineService } from './ExportPipeline/ExportPipelineService';
 import { FunnelService } from './FunnelService/FunnelService';
 import { GdriveService } from './GdriveService/GdriveService';
 import { GithubAppService } from './GithubAppService/GithubAppService';
@@ -77,7 +76,6 @@ interface ServiceManifest {
     dashboardService: DashboardService;
     deployService: DeployService;
     downloadFileService: DownloadFileService;
-    exportPipelineService: ExportPipelineService;
     favoritesService: FavoritesService;
     gitIntegrationService: GitIntegrationService;
     githubAppService: GithubAppService;
@@ -401,20 +399,6 @@ export class ServiceRepository
                 new DownloadFileService({
                     lightdashConfig: this.context.lightdashConfig,
                     downloadFileModel: this.models.getDownloadFileModel(),
-                }),
-        );
-    }
-
-    public getExportPipelineService(): ExportPipelineService {
-        return this.getService(
-            'exportPipelineService',
-            () =>
-                new ExportPipelineService({
-                    lightdashConfig: this.context.lightdashConfig,
-                    savedChartModel: this.models.getSavedChartModel(),
-                    savedSqlModel: this.models.getSavedSqlModel(),
-                    dashboardModel: this.models.getDashboardModel(),
-                    appModel: this.models.getAppModel(),
                 }),
         );
     }

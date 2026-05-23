@@ -6,8 +6,6 @@ import {
     ChartType,
     DashboardTileTypes,
     DownloadFileType,
-    ExportConfig,
-    ExportFormat,
     ForbiddenError,
     getErrorMessage,
     HealthState,
@@ -765,105 +763,6 @@ export class UnfurlService extends BaseService {
             gridWidth,
             context: ScreenshotContext.EXPORT_DASHBOARD,
             selectedTabs,
-        });
-        if (unfurlImage.imageUrl === undefined) {
-            throw new Error('Unable to unfurl image');
-        }
-        this.logger.info(`Dashboard "${name}" exported successfully`);
-        return unfurlImage.imageUrl;
-    }
-
-    async exportDashboardWithConfig(
-        config: ExportConfig,
-        user: SessionUser,
-    ): Promise<string> {
-        if (config.resource.kind !== 'dashboard') {
-            throw new Error(
-                'exportDashboardWithConfig requires a dashboard resource',
-            );
-        }
-        const dashboard = await this.dashboardModel.getByIdOrSlug(
-            config.resource.dashboardUuid,
-        );
-        const { inheritsFromOrgOrProject, access } =
-            await this.spacePermissionService.getSpaceAccessContext(
-                user.userUuid,
-                dashboard.spaceUuid,
-            );
-
-        const selectedTabs = config.resource.selectedTabs ?? null;
-        validateSelectedTabs(selectedTabs, dashboard.tiles);
-
-        const selectedTabsParams = new URLSearchParams();
-        const selectedTabsList: (string | null)[] =
-            selectedTabs ??
-            uniq(dashboard.tiles.map((tile) => tile.tabUuid ?? null));
-
-        if (selectedTabsList.length > 0)
-            selectedTabsParams.set(
-                'selectedTabs',
-                JSON.stringify(selectedTabsList),
-            );
-
-        const urlBase = `/minimal/projects/${dashboard.projectUuid}/dashboards/${config.resource.dashboardUuid}`;
-        const url = new URL(
-            urlBase,
-            this.lightdashConfig.headlessBrowser.internalLightdashHost,
-        );
-
-        for (const [k, v] of selectedTabsParams.entries()) {
-            url.searchParams.set(k, v);
-        }
-
-        const { organizationUuid, projectUuid, name, minimalUrl, pageType } = {
-            organizationUuid: dashboard.organizationUuid,
-            projectUuid: dashboard.projectUuid,
-            name: dashboard.name,
-            minimalUrl: url.href,
-            pageType: LightdashPage.DASHBOARD,
-        };
-
-        const auditedAbility = this.createAuditedAbility(user);
-        if (
-            auditedAbility.cannot(
-                'view',
-                subject('Dashboard', {
-                    organizationUuid,
-                    projectUuid,
-                    inheritsFromOrgOrProject,
-                    access,
-                    metadata: {
-                        dashboardUuid: dashboard.uuid,
-                        dashboardName: name,
-                    },
-                }),
-            )
-        ) {
-            throw new ForbiddenError();
-        }
-
-        this.logger.info(
-            `Exporting dashboard ${name} with minimalUrl ${minimalUrl}${
-                selectedTabs
-                    ? ` and selected tabs: ${selectedTabs.join(', ')}`
-                    : ''
-            }`,
-        );
-
-        const outputFormat =
-            config.format === ExportFormat.PDF ? 'pdf' : 'image';
-        const unfurlImage = await this.unfurlImage({
-            url: minimalUrl,
-            lightdashPage: pageType,
-            imageId: `slack-image_${snakeCaseName(name)}_${useNanoid()}`,
-            authUserUuid: user.userUuid,
-            gridWidth: config.view?.customViewportWidth,
-            withPdf: config.withPdf ?? false,
-            outputFormat,
-            context: ScreenshotContext.EXPORT_DASHBOARD,
-            selectedTabs,
-            sendNowSchedulerFilters: config.view?.runtimeFilters,
-            sendNowSchedulerParameters: config.view?.runtimeParameters,
         });
         if (unfurlImage.imageUrl === undefined) {
             throw new Error('Unable to unfurl image');

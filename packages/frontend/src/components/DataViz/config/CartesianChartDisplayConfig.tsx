@@ -5,8 +5,7 @@ import {
     useAppSelector as useVizSelector,
 } from '../../../features/sqlRunner/store/hooks';
 import { Config } from '../../VisualizationConfigs/common/Config';
-import { type BarChartActionsType } from '../store/barChartSlice';
-import { type LineChartActionsType } from '../store/lineChartSlice';
+import { type CartesianChartActionsType } from '../store/cartesianChartBaseSlice';
 import {
     cartesianChartSelectors,
     selectCurrentCartesianChartState,
@@ -19,7 +18,7 @@ export const CartesianChartDisplayConfig = ({
     actions,
 }: {
     selectedChartType: ChartKind;
-    actions: BarChartActionsType | LineChartActionsType;
+    actions: CartesianChartActionsType;
 }) => {
     const dispatch = useVizDispatch();
 

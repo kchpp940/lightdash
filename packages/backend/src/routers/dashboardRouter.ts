@@ -1,10 +1,5 @@
 import express, { type Router } from 'express';
 import {
-    ExportConfig,
-    ExportFormat,
-    ScreenshotContext,
-} from '@lightdash/common';
-import {
     allowApiKeyAuthentication,
     isAuthenticated,
     unauthorisedInDemo,
@@ -141,92 +136,20 @@ dashboardRouter.post(
     isAuthenticated,
     async (req, res, next) => {
         try {
-            const dashboardUuid = req.params.dashboardUuid;
+            const results = await req.services
+                .getUnfurlService()
+                .exportDashboard(
+                    req.params.dashboardUuid,
+                    req.body.queryFilters,
+                    req.body.gridWidth,
+                    req.user!,
+                    req.body.selectedTabs,
+                );
 
-            const exportConfig: ExportConfig = {
-                format: req.body.format ?? ExportFormat.PDF,
-                resource: {
-                    kind: 'dashboard',
-                    dashboardUuid,
-                    selectedTabs: req.body.selectedTabs ?? null,
-                },
-                view: {
-                    customViewportWidth: req.body.gridWidth,
-                    runtimeFilters: req.body.filters,
-                    runtimeParameters: req.body.parameters,
-                },
-                data: req.body.data,
-                withPdf: req.body.withPdf,
-            };
-
-            const pipeline = req.services.getExportPipelineService();
-            const ctx = await pipeline.resolve(exportConfig, {
-                userUuid: req.user!.userUuid,
-                context: ScreenshotContext.EXPORT_DASHBOARD,
+            res.json({
+                status: 'ok',
+                results,
             });
-
-            if (
-                exportConfig.format === ExportFormat.PDF ||
-                exportConfig.format === ExportFormat.IMAGE
-            ) {
-                const unfurlArgs = pipeline.buildUnfurlArgs(
-                    ctx,
-                    exportConfig,
-                    {
-                        imageId: `dashboard-export-${dashboardUuid}`,
-                        userUuid: req.user!.userUuid,
-                        context: ScreenshotContext.EXPORT_DASHBOARD,
-                    },
-                );
-                const result = await req.services
-                    .getUnfurlService()
-                    .unfurlImage({
-                        ...unfurlArgs,
-                        sendNowSchedulerFilters:
-                            exportConfig.view?.runtimeFilters,
-                        sendNowSchedulerParameters:
-                            exportConfig.view?.runtimeParameters,
-                    });
-                res.json({
-                    status: 'ok',
-                    results: result.imageUrl,
-                });
-            } else if (
-                exportConfig.format === ExportFormat.CSV ||
-                exportConfig.format === ExportFormat.XLSX
-            ) {
-                const payload = pipeline.buildExportCsvDashboardPayload(
-                    exportConfig,
-                    ctx,
-                    { userUuid: req.user!.userUuid },
-                );
-                const results = await req.services
-                    .getCsvService()
-                    .scheduleExportCsvDashboard(
-                        req.account!,
-                        dashboardUuid,
-                        payload.dashboardFilters,
-                        payload.selectedTabs,
-                        payload.dateZoomGranularity,
-                    );
-                res.json({
-                    status: 'ok',
-                    results,
-                });
-            } else {
-                res.json({
-                    status: 'ok',
-                    results: await req.services
-                        .getUnfurlService()
-                        .exportDashboard(
-                            dashboardUuid,
-                            req.body.queryFilters ?? '',
-                            req.body.gridWidth,
-                            req.user!,
-                            req.body.selectedTabs,
-                        ),
-                });
-            }
         } catch (e) {
             next(e);
         }
@@ -239,7 +162,7 @@ dashboardRouter.post(
     isAuthenticated,
     async (req, res, next) => {
         try {
-            const { selectedTabs, filters, dateZoomGranularity } = req.body;
+            const { selectedTabs } = req.body;
             const validatedSelectedTabs =
                 Array.isArray(selectedTabs) &&
                 selectedTabs.length > 0 &&
@@ -247,37 +170,14 @@ dashboardRouter.post(
                     ? (selectedTabs as string[])
                     : null;
 
-            const exportConfig: ExportConfig = {
-                format: ExportFormat.CSV,
-                resource: {
-                    kind: 'dashboard',
-                    dashboardUuid: req.params.dashboardUuid,
-                    selectedTabs: validatedSelectedTabs,
-                },
-                view: {
-                    runtimeFilters: filters,
-                    dateZoomGranularity,
-                },
-            };
-
-            const pipeline = req.services.getExportPipelineService();
-            const ctx = await pipeline.resolve(exportConfig, {
-                userUuid: req.user!.userUuid,
-                context: ScreenshotContext.EXPORT_DASHBOARD,
-            });
-            const payload = pipeline.buildExportCsvDashboardPayload(
-                exportConfig,
-                ctx,
-                { userUuid: req.user!.userUuid },
-            );
             const results = await req.services
                 .getCsvService()
                 .scheduleExportCsvDashboard(
                     req.account!,
                     req.params.dashboardUuid,
-                    payload.dashboardFilters,
-                    payload.selectedTabs,
-                    payload.dateZoomGranularity,
+                    req.body.filters,
+                    validatedSelectedTabs,
+                    req.body.dateZoomGranularity,
                 );
 
             res.json({

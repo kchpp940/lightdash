@@ -17,7 +17,8 @@ import {
     IconLayoutDashboard,
     IconScreenshot,
 } from '@tabler/icons-react';
-import { useCallback, useMemo, useState, type FC } from 'react';
+import { useCallback, useState, type FC } from 'react';
+import { useLocation } from 'react-router';
 import { PreviewAndCustomizeScreenshot } from '../../../features/preview';
 import { CUSTOM_WIDTH_OPTIONS } from '../../../features/scheduler/constants';
 import {
@@ -44,19 +45,21 @@ export const DashboardExportModal: FC<DashboardExportModalProps> = ({
     dashboard,
 }) => {
     const [exportType, setExportType] = useState<'image' | 'csv'>('image');
+    const location = useLocation();
 
+    // CSV export state
     const exportCsvDashboardMutation = useExportCsvDashboard();
-    const exportDashboardMutation = useExportDashboard();
-
     const dashboardFilters = useDashboardContext((c) => c.allFilters);
     const dateZoomGranularity = useDashboardContext(
         (c) => c.dateZoomGranularity,
     );
 
+    // Image export state
     const [previews, setPreviews] = useState<Record<string, string>>({});
     const [previewChoice, setPreviewChoice] = useState<
         (typeof CUSTOM_WIDTH_OPTIONS)[number]['value'] | undefined
     >(CUSTOM_WIDTH_OPTIONS[1].value);
+    const exportDashboardMutation = useExportDashboard();
 
     const isDashboardTabsAvailable =
         dashboard?.tabs !== undefined && dashboard.tabs.length > 0;
@@ -66,23 +69,25 @@ export const DashboardExportModal: FC<DashboardExportModalProps> = ({
         dashboard?.tabs?.map((tab) => tab.uuid) || [],
     );
 
-    const resolvedSelectedTabs = useMemo<string[] | null>(() => {
-        if (!isDashboardTabsAvailable || allTabsSelected) return null;
-        return selectedTabs.length > 0 ? selectedTabs : null;
-    }, [isDashboardTabsAvailable, allTabsSelected, selectedTabs]);
-
+    // Check if the selected tabs have tiles so we can disable the export button if not
     const hasTilesInSelectedTabs = useCallback(() => {
-        if (allTabsSelected) return dashboard.tiles.length > 0;
+        if (allTabsSelected) {
+            return dashboard.tiles.length > 0;
+        }
         return dashboard.tiles.some((tile) =>
             selectedTabs.includes(tile.tabUuid || ''),
         );
     }, [allTabsSelected, dashboard.tiles, selectedTabs]);
 
+    // Helper function to create consistent cache keys
     const getPreviewKey = useCallback(
-        (width: string) => `${width}-${selectedTabs.join('-')}`,
+        (width: string) => {
+            return `${width}-${selectedTabs.join('-')}`;
+        },
         [selectedTabs],
     );
 
+    // Get the current preview based on the key
     const currentPreview = previewChoice
         ? previews[getPreviewKey(previewChoice)]
         : undefined;
@@ -91,8 +96,13 @@ export const DashboardExportModal: FC<DashboardExportModalProps> = ({
         exportCsvDashboardMutation.mutate({
             dashboard,
             filters: dashboardFilters,
-            dateZoomGranularity,
-            selectedTabs: resolvedSelectedTabs,
+            dateZoomGranularity: dateZoomGranularity,
+            selectedTabs:
+                isDashboardTabsAvailable &&
+                !allTabsSelected &&
+                selectedTabs.length > 0
+                    ? selectedTabs
+                    : null,
         });
         onClose();
     }, [
@@ -100,7 +110,9 @@ export const DashboardExportModal: FC<DashboardExportModalProps> = ({
         dashboard,
         dashboardFilters,
         dateZoomGranularity,
-        resolvedSelectedTabs,
+        isDashboardTabsAvailable,
+        allTabsSelected,
+        selectedTabs,
         onClose,
     ]);
 
@@ -109,30 +121,66 @@ export const DashboardExportModal: FC<DashboardExportModalProps> = ({
             window.open(previews[getPreviewKey(previewChoice)], '_blank');
             return;
         }
-    }, [previewChoice, previews, getPreviewKey]);
 
-    const handlePreviewClick = useCallback(
-        async (width: string | undefined) => {
-            if (!width) return;
-            const url = await exportDashboardMutation.mutateAsync({
-                dashboard,
-                gridWidth: parseInt(width),
-                queryFilters: '',
-                isPreview: true,
-                selectedTabs: resolvedSelectedTabs,
-            });
-            if (url) {
-                const key = getPreviewKey(width);
-                setPreviews((prev) => ({ ...prev, [key]: url }));
-            }
-        },
-        [
-            exportDashboardMutation,
+        const queryParams = new URLSearchParams(location.search);
+
+        exportDashboardMutation.mutate({
             dashboard,
-            resolvedSelectedTabs,
-            getPreviewKey,
-        ],
-    );
+            gridWidth: undefined,
+            queryFilters: `?${queryParams.toString()}`,
+            selectedTabs:
+                isDashboardTabsAvailable &&
+                !allTabsSelected &&
+                selectedTabs.length > 0
+                    ? selectedTabs
+                    : null,
+        });
+    }, [
+        previewChoice,
+        previews,
+        getPreviewKey,
+        exportDashboardMutation,
+        location.search,
+        dashboard,
+        isDashboardTabsAvailable,
+        allTabsSelected,
+        selectedTabs,
+    ]);
+
+    const handlePreviewClick = useCallback(async () => {
+        const queryParams = new URLSearchParams(location.search);
+
+        const url = await exportDashboardMutation.mutateAsync({
+            dashboard,
+            gridWidth: previewChoice ? parseInt(previewChoice) : undefined,
+            queryFilters: `?${queryParams.toString()}`,
+            isPreview: true,
+            selectedTabs:
+                isDashboardTabsAvailable &&
+                !allTabsSelected &&
+                selectedTabs.length > 0
+                    ? selectedTabs
+                    : null,
+        });
+
+        // Store the preview with the proper key
+        if (previewChoice) {
+            const key = getPreviewKey(previewChoice);
+            setPreviews((prev) => ({
+                ...prev,
+                [key]: url,
+            }));
+        }
+    }, [
+        location.search,
+        exportDashboardMutation,
+        dashboard,
+        previewChoice,
+        isDashboardTabsAvailable,
+        allTabsSelected,
+        selectedTabs,
+        getPreviewKey,
+    ]);
 
     const renderActions = () => {
         if (exportType === 'csv') {
@@ -145,8 +193,10 @@ export const DashboardExportModal: FC<DashboardExportModalProps> = ({
                 </Button>
             );
         }
+
         return (
             <Button
+                loading={exportDashboardMutation.isLoading}
                 onClick={handleImageExport}
                 disabled={!hasTilesInSelectedTabs()}
                 leftSection={
@@ -192,11 +242,18 @@ export const DashboardExportModal: FC<DashboardExportModalProps> = ({
                     )}
                 </Stack>
 
-                {exportType === 'csv' && !!dateZoomGranularity && (
-                    <Callout title="Date zoom is enabled" variant="info">
-                        Your CSV export will include data for the selected date
-                        zoom granularity.
-                    </Callout>
+                {exportType === 'csv' && (
+                    <>
+                        {!!dateZoomGranularity && (
+                            <Callout
+                                title="Date zoom is enabled"
+                                variant="info"
+                            >
+                                Your CSV export will include data for the
+                                selected date zoom granularity.
+                            </Callout>
+                        )}
+                    </>
                 )}
 
                 {isDashboardTabsAvailable && dashboard.tabs.length > 1 && (
@@ -205,7 +262,7 @@ export const DashboardExportModal: FC<DashboardExportModalProps> = ({
                             <Group gap="xs">
                                 Tabs
                                 <Tooltip
-                                    withinPortal
+                                    withinPortal={true}
                                     maw={400}
                                     variant="xs"
                                     multiline

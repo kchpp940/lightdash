@@ -14,9 +14,20 @@ import {
     type VizCartesianChartOptions,
     type VizConfigErrors,
 } from '@lightdash/common';
-import type { PayloadAction, SerializedError } from '@reduxjs/toolkit';
+import type {
+    ActionReducerMapBuilder,
+    PayloadAction,
+    SerializedError,
+} from '@reduxjs/toolkit';
 import { createSlice } from '@reduxjs/toolkit';
-import { type prepareAndFetchChartData } from '../../../features/sqlRunner/store/thunks';
+import { prepareAndFetchChartData } from '../../../features/sqlRunner/store/thunks';
+import {
+    getNewSortBy,
+    resetChartState,
+    setChartConfig,
+    setChartOptionsAndConfig,
+    updateChartSortBy,
+} from './actions/commonChartActions';
 
 export type CartesianChartState = {
     metadata: {
@@ -39,11 +50,13 @@ export type CartesianChartState = {
     series?: PivotValuesColumn[];
 };
 
-const initialState: CartesianChartState = {
+export const createCartesianChartInitialState = (
+    chartKind: ChartKind,
+): CartesianChartState => ({
     metadata: {
         version: 1,
     },
-    type: ChartKind.VERTICAL_BAR,
+    type: chartKind,
     fieldConfig: undefined,
     display: undefined,
     options: {
@@ -55,7 +68,11 @@ const initialState: CartesianChartState = {
     chartData: undefined,
     chartDataLoading: false,
     chartDataError: undefined,
-};
+});
+
+const initialState: CartesianChartState = createCartesianChartInitialState(
+    ChartKind.VERTICAL_BAR,
+);
 
 export const cartesianChartConfigSlice = createSlice({
     name: 'cartesianChartBaseConfig',
@@ -446,3 +463,70 @@ export const cartesianChartConfigSlice = createSlice({
         },
     },
 });
+
+export const isVizCartesianChartConfig = (
+    value: any,
+): value is VizCartesianChartConfig => {
+    return (
+        value &&
+        (value.type === ChartKind.VERTICAL_BAR ||
+            value.type === ChartKind.LINE)
+    );
+};
+
+export const createCartesianChartExtraReducers = (
+    chartKind: ChartKind.VERTICAL_BAR | ChartKind.LINE,
+) => {
+    return (builder: ActionReducerMapBuilder<CartesianChartState>) => {
+        builder.addCase(prepareAndFetchChartData.pending, (state) => {
+            state.chartDataLoading = true;
+            state.chartDataError = undefined;
+        });
+        builder.addCase(prepareAndFetchChartData.fulfilled, (state, action) => {
+            state.chartDataLoading = false;
+            state.series = action.payload?.valuesColumns;
+            state.chartData = action.payload;
+        });
+        builder.addCase(prepareAndFetchChartData.rejected, (state, action) => {
+            state.chartDataLoading = false;
+            state.chartData = undefined;
+            state.chartDataError = action.error;
+        });
+        builder.addCase(setChartOptionsAndConfig, (state, action) => {
+            if (action.payload.type !== chartKind) {
+                return;
+            }
+
+            state.options = action.payload.options;
+
+            if (!state.fieldConfig && action.payload.config.fieldConfig) {
+                state.fieldConfig = action.payload.config.fieldConfig;
+            }
+            if (action.payload.config.display) {
+                state.display = action.payload.config.display;
+            }
+
+            state.errors = action.payload.errors;
+        });
+        builder.addCase(setChartConfig, (state, action) => {
+            if (isVizCartesianChartConfig(action.payload)) {
+                state.fieldConfig = action.payload.fieldConfig;
+                state.display = action.payload.display;
+            }
+        });
+        builder.addCase(resetChartState, () =>
+            createCartesianChartInitialState(chartKind),
+        );
+
+        builder.addCase(updateChartSortBy, (state, action) => {
+            if (!state.fieldConfig) return;
+            state.fieldConfig.sortBy = getNewSortBy(
+                action.payload,
+                state.fieldConfig.sortBy,
+            );
+        });
+    };
+};
+
+export type CartesianChartActionsType =
+    typeof cartesianChartConfigSlice.actions;

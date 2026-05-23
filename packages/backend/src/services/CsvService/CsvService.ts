@@ -6,7 +6,6 @@ import {
     DashboardFilters,
     DateGranularity,
     DownloadFileType,
-    ExportConfig,
     ExportCsvDashboardPayload,
     ForbiddenError,
     formatItemValue,
@@ -639,62 +638,6 @@ export class CsvService extends BaseService {
             dateZoomGranularity,
             selectedTabs,
             // TraceTaskBase
-            organizationUuid: dashboard.organizationUuid,
-            projectUuid: dashboard.projectUuid,
-            userUuid: account.user.id,
-            schedulerUuid: undefined,
-        };
-        const { jobId } = await this.schedulerClient.scheduleTask(
-            SCHEDULER_TASKS.EXPORT_CSV_DASHBOARD,
-            payload,
-        );
-
-        return { jobId };
-    }
-
-    async scheduleExportCsvDashboardWithConfig(
-        account: Account,
-        config: ExportConfig,
-    ) {
-        if (config.resource.kind !== 'dashboard') {
-            throw new Error(
-                'scheduleExportCsvDashboardWithConfig requires a dashboard resource',
-            );
-        }
-        const dashboardUuid = config.resource.dashboardUuid;
-        const dashboard =
-            await this.dashboardModel.getByIdOrSlug(dashboardUuid);
-        const auditedAbility = this.createAuditedAbility(account);
-        if (
-            auditedAbility.cannot(
-                'manage',
-                subject('ExportCsv', {
-                    organizationUuid: dashboard.organizationUuid,
-                    projectUuid: dashboard.projectUuid,
-                    metadata: {
-                        dashboardUuid: dashboard.uuid,
-                        dashboardName: dashboard.name,
-                    },
-                }),
-            )
-        ) {
-            throw new ForbiddenError();
-        }
-
-        const downloadHints = config.data;
-        const dateZoomGranularity = downloadHints?.dateZoomGranularity;
-
-        const payload: ExportCsvDashboardPayload = {
-            dashboardUuid,
-            dashboardFilters: config.view?.runtimeFilters
-                ? {
-                      dimensions: config.view.runtimeFilters,
-                      metrics: [],
-                      tableCalculations: [],
-                  }
-                : dashboard.filters,
-            dateZoomGranularity,
-            selectedTabs: config.resource.selectedTabs ?? null,
             organizationUuid: dashboard.organizationUuid,
             projectUuid: dashboard.projectUuid,
             userUuid: account.user.id,

@@ -6,6 +6,7 @@ import {
     isDimension,
     type CartesianSeriesType,
     type ItemsMap,
+    type MarkLineData,
     type Series,
 } from '@lightdash/common';
 import {
@@ -13,6 +14,7 @@ import {
     getPivotedDataFromPivotDetails,
 } from '../plottedData/getPlottedData';
 import type { InfiniteQueryResults } from '../useQueryResults';
+import { getMarkLineAxis, type ReferenceLineField } from '../../components/common/ReferenceLine';
 
 type RowKeyValue = ReturnType<
     typeof getPivotedData | typeof getPivotedDataFromPivotDetails
@@ -375,4 +377,68 @@ export const sortDimensions = (
                 ),
             ];
     }
+};
+
+export const applyReferenceLines = (
+    series: Series[],
+    dirtyLayout: { xField?: string; flipAxes?: boolean } | undefined,
+    referenceLines: ReferenceLineField[],
+): Series[] => {
+    let appliedReferenceLines: string[] = [];
+
+    return series.map((serie) => {
+        if (serie.isFilteredOut || serie.hidden) {
+            return { ...serie, markLine: undefined };
+        }
+
+        const referenceLinesForSerie = referenceLines.filter(
+            (referenceLine) => {
+                if (referenceLine.fieldId === undefined) return false;
+                if (appliedReferenceLines.includes(referenceLine.fieldId))
+                    return false;
+                return (
+                    referenceLine.fieldId === serie.encode?.xRef.field ||
+                    referenceLine.fieldId === serie.encode?.yRef.field
+                );
+            },
+        );
+
+        if (referenceLinesForSerie.length === 0)
+            return { ...serie, markLine: undefined };
+
+        const markLineData: MarkLineData[] = referenceLinesForSerie.map(
+            (line) => {
+                if (line.fieldId === undefined) return line.data;
+                const value = line.data.xAxis || line.data.yAxis;
+                if (value === undefined) return line.data;
+                appliedReferenceLines.push(line.fieldId);
+
+                const axis = getMarkLineAxis(
+                    dirtyLayout?.xField,
+                    dirtyLayout?.flipAxes || false,
+                    line.fieldId,
+                );
+
+                return {
+                    ...line.data,
+                    xAxis: undefined,
+                    yAxis: undefined,
+                    [axis]: value,
+                };
+            },
+        );
+
+        return {
+            ...serie,
+            markLine: {
+                symbol: 'none',
+                lineStyle: {
+                    color: '#000',
+                    width: 3,
+                    type: 'solid',
+                },
+                data: markLineData,
+            },
+        };
+    });
 };

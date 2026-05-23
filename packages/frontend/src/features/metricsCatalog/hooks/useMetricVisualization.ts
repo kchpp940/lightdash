@@ -28,10 +28,11 @@ import { useMemo, useRef } from 'react';
 import { type VisualizationProviderProps } from '../../../components/LightdashVisualization/VisualizationProvider';
 import { type MetricQueryDataContext } from '../../../components/MetricQueryData/context';
 import {
-    getExpectedSeriesMap,
-    isPivotSeriesOrderDeterminedByQuery,
-    mergeExistingAndExpectedSeries,
-} from '../../../hooks/cartesianChartConfig/utils';
+    generateExpectedSeries,
+    normalizeComparisonConfig,
+    cleanupStaleComparisonSeries,
+    type MetricComparisonConfig,
+} from '../../../hooks/cartesianChartConfig/normalizeCartesianChartConfig';
 import { useExplore } from '../../../hooks/useExplore';
 import { type QueryResultsProps } from '../../../hooks/useQueryResults';
 import { useQueryExecutor } from '../../../providers/Explorer/useQueryExecutor';
@@ -410,6 +411,45 @@ export function useMetricVisualization({
      *
      * This follows the same pattern as DashboardChartTile.
      */
+    const metricComparisonConfig = useMemo<MetricComparisonConfig | undefined>(
+        () => {
+            if (
+                comparison === MetricExplorerComparison.PREVIOUS_PERIOD &&
+                executedMetricQuery?.metrics?.[1]
+            ) {
+                return {
+                    type: 'previous_period',
+                    metricId: executedMetricQuery.metrics[1],
+                    label: `${metricFieldQuery.data?.label
+                        ? `${metricFieldQuery.data.label} (${getPopPeriodLabel(
+                              METRICS_EXPLORER_PREVIOUS_PERIOD_GRANULARITY_DEFAULT,
+                              METRICS_EXPLORER_PREVIOUS_PERIOD_OFFSET_DEFAULT,
+                          )})`
+                        : undefined,
+                };
+            }
+            if (
+                comparison === MetricExplorerComparison.DIFFERENT_METRIC &&
+                compareMetric?.table &&
+                compareMetric?.name &&
+                executedMetricQuery?.metrics?.[1]
+            ) {
+                return {
+                    type: 'different_metric',
+                    metricId: executedMetricQuery.metrics[1],
+                    label: compareMetric?.label ?? undefined,
+                };
+            }
+            return undefined;
+        },
+        [
+            comparison,
+            compareMetric,
+            executedMetricQuery,
+            metricFieldQuery.data?.label,
+        ],
+    );
+
     const computedSeries = useMemo<Series[]>(() => {
         if (
             chartConfig.type !== ChartType.CARTESIAN ||
@@ -421,41 +461,47 @@ export function useMetricVisualization({
             return [];
         }
 
-        const firstSerie = chartConfig.config.eChartsConfig.series?.[0];
-        const expectedSeriesMap = getExpectedSeriesMap({
-            defaultSmooth: firstSerie?.smooth,
-            defaultShowSymbol: firstSerie?.showSymbol,
-            defaultAreaStyle: firstSerie?.areaStyle,
-            defaultCartesianType: CartesianSeriesType.LINE,
-            availableDimensions: executedMetricQuery?.dimensions ?? [],
-            isStacked: false,
-            pivotKeys: segmentDimensionId ? [segmentDimensionId] : undefined,
-            resultsData: queryResults,
-            xField: chartConfig.config.layout.xField,
-            yFields: chartConfig.config.layout.yField,
-            defaultLabel: firstSerie?.label,
-            itemsMap: createQuery.data?.fields ?? {},
-        });
+        const pivotKeys = segmentDimensionId
+            ? [segmentDimensionId]
+            : undefined;
 
-        const pivotKeys = segmentDimensionId ? [segmentDimensionId] : undefined;
-        const sortedByPivot = isPivotSeriesOrderDeterminedByQuery(
-            pivotKeys,
-            chartConfig.config.layout.yField,
-            executedMetricQuery?.sorts,
+        let normalizedLayout = chartConfig.config.layout;
+        let normalizedEchartsConfig = chartConfig.config.eChartsConfig;
+
+        if (metricComparisonConfig) {
+            const normalized = normalizeComparisonConfig(
+                normalizedEchartsConfig,
+                normalizedLayout,
+                metricComparisonConfig,
+            );
+            normalizedLayout = normalized.layout;
+            normalizedEchartsConfig = normalized.echartsConfig;
+        }
+
+        normalizedEchartsConfig = cleanupStaleComparisonSeries(
+            normalizedEchartsConfig,
+            normalizedLayout,
+            metricComparisonConfig,
         );
 
-        return mergeExistingAndExpectedSeries({
-            expectedSeriesMap,
-            existingSeries: chartConfig.config.eChartsConfig.series ?? [],
-            sortedByPivot,
-        });
+        return (
+            generateExpectedSeries({
+                layout: normalizedLayout,
+                echartsConfig: normalizedEchartsConfig,
+                resultsData: queryResults,
+                pivotKeys,
+                isStacked: false,
+                availableDimensions: executedMetricQuery?.dimensions ?? [],
+                itemsMap: createQuery.data?.fields,
+            })?.series ?? []
+        );
     }, [
         chartConfig,
         queryResults,
         executedMetricQuery?.dimensions,
-        executedMetricQuery?.sorts,
         segmentDimensionId,
         createQuery.data?.fields,
+        metricComparisonConfig,
     ]);
 
     const unsavedChartVersion = useMemo<

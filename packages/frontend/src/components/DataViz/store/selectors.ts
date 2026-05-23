@@ -5,6 +5,7 @@ import {
 } from '@lightdash/common';
 import { createSelector } from 'reselect';
 import { type RootState } from '../../../features/sqlRunner/store';
+import { type CartesianChartState } from './cartesianChartBaseSlice';
 import { type TableVizState } from './tableVisSlice';
 
 const selectBarChartConfigState = (
@@ -21,6 +22,15 @@ const selectPieChartConfigState = (
 const selectTableVisConfigState = (
     state: RootState,
 ): RootState['tableVisConfig'] => state.tableVisConfig;
+
+const getCartesianChartState = (
+    state: RootState,
+    chartKind: ChartKind.VERTICAL_BAR | ChartKind.LINE,
+): CartesianChartState => {
+    return chartKind === ChartKind.VERTICAL_BAR
+        ? state.barChartConfig
+        : state.lineChartConfig;
+};
 
 const selectChartMetadataByKind = createSelector(
     [
@@ -197,17 +207,17 @@ export const selectPivotChartDataByKind = createSelector(
 );
 
 const getIndexLayoutOptions = createSelector(
-    [(state, chartKind) => selectCurrentCartesianChartState(state, chartKind)],
+    [(state, chartKind) => getCartesianChartState(state, chartKind)],
     (chartState) => chartState?.options?.indexLayoutOptions,
 );
 
 const getValuesLayoutOptions = createSelector(
-    [(state, chartKind) => selectCurrentCartesianChartState(state, chartKind)],
+    [(state, chartKind) => getCartesianChartState(state, chartKind)],
     (chartState) => chartState?.options.valuesLayoutOptions,
 );
 
 const getXAxisField = createSelector(
-    [(state, chartKind) => selectCurrentCartesianChartState(state, chartKind)],
+    [(state, chartKind) => getCartesianChartState(state, chartKind)],
     (chartState) => ({
         ...chartState?.fieldConfig?.x,
         sortBy: chartState?.fieldConfig?.sortBy?.find(
@@ -217,19 +227,19 @@ const getXAxisField = createSelector(
 );
 
 const getXAxisLabel = createSelector(
-    [(state, chartKind) => selectCurrentCartesianChartState(state, chartKind)],
+    [(state, chartKind) => getCartesianChartState(state, chartKind)],
     (chartState) =>
         chartState?.display?.xAxis?.label ||
         chartState?.fieldConfig?.x?.reference,
 );
 
 const getYAxisFields = createSelector(
-    [(state, chartKind) => selectCurrentCartesianChartState(state, chartKind)],
+    [(state, chartKind) => getCartesianChartState(state, chartKind)],
     (chartState) => chartState?.fieldConfig?.y,
 );
 
 const getLeftYAxisFields = createSelector(
-    [(state, chartKind) => selectCurrentCartesianChartState(state, chartKind)],
+    [(state, chartKind) => getCartesianChartState(state, chartKind)],
     (chartState) =>
         (chartState?.fieldConfig?.y || []).filter((field) => {
             const series = chartState?.display?.series?.[field.reference];
@@ -238,7 +248,7 @@ const getLeftYAxisFields = createSelector(
 );
 
 const getRightYAxisFields = createSelector(
-    [(state, chartKind) => selectCurrentCartesianChartState(state, chartKind)],
+    [(state, chartKind) => getCartesianChartState(state, chartKind)],
     (chartState) =>
         (chartState?.fieldConfig?.y || []).filter((field) => {
             const series = chartState?.display?.series?.[field.reference];
@@ -247,10 +257,8 @@ const getRightYAxisFields = createSelector(
 );
 
 const getYAxisLabels = createSelector(
-    [(state, chartKind) => selectCurrentCartesianChartState(state, chartKind)],
+    [(state, chartKind) => getCartesianChartState(state, chartKind)],
     (chartState) => {
-        // For each series, check if there is a display label, otherwise use
-        // reference, then check whether its left or right
         const { leftSeriesLabels, rightSeriesLabels } = (
             chartState?.fieldConfig?.y || []
         ).reduce<{ leftSeriesLabels: string[]; rightSeriesLabels: string[] }>(
@@ -279,27 +287,27 @@ const getYAxisLabels = createSelector(
 );
 
 const getGroupByField = createSelector(
-    [(state, chartKind) => selectCurrentCartesianChartState(state, chartKind)],
+    [(state, chartKind) => getCartesianChartState(state, chartKind)],
     (chartState) => chartState?.fieldConfig?.groupBy?.[0],
 );
 
 const getPivotLayoutOptions = createSelector(
-    [(state, chartKind) => selectCurrentCartesianChartState(state, chartKind)],
+    [(state, chartKind) => getCartesianChartState(state, chartKind)],
     (chartState) => chartState?.options?.pivotLayoutOptions,
 );
 
 const getErrors = createSelector(
-    [(state, chartKind) => selectCurrentCartesianChartState(state, chartKind)],
+    [(state, chartKind) => getCartesianChartState(state, chartKind)],
     (chartState) => chartState?.errors,
 );
 
 const getXAxisDateFormat = createSelector(
-    [(state, chartKind) => selectCurrentCartesianChartState(state, chartKind)],
+    [(state, chartKind) => getCartesianChartState(state, chartKind)],
     (chartState) => chartState?.display?.xAxis?.dateFormat,
 );
 
 const getXAxisType = createSelector(
-    [(state, chartKind) => selectCurrentCartesianChartState(state, chartKind)],
+    [(state, chartKind) => getCartesianChartState(state, chartKind)],
     (chartState) => chartState?.fieldConfig?.x?.type,
 );
 

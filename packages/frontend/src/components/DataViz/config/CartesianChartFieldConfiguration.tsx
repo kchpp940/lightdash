@@ -17,8 +17,7 @@ import {
 import MantineIcon from '../../common/MantineIcon';
 import { Config } from '../../VisualizationConfigs/common/Config';
 import { FieldReferenceSelect } from '../FieldReferenceSelect';
-import { type BarChartActionsType } from '../store/barChartSlice';
-import { type LineChartActionsType } from '../store/lineChartSlice';
+import { type CartesianChartActionsType } from '../store/cartesianChartBaseSlice';
 import { cartesianChartSelectors } from '../store/selectors';
 import { DataVizAggregationConfig } from './DataVizAggregationConfig';
 import { DataVizSortConfig } from './DataVizSortConfig';
@@ -28,7 +27,7 @@ const YFieldsAxisConfig: FC<{
     yLayoutOptions: VizIndexLayoutOptions[];
     isSingle: boolean;
     index: number;
-    actions: BarChartActionsType | LineChartActionsType;
+    actions: CartesianChartActionsType;
     columns: VizColumn[];
     error:
         | NonNullable<
@@ -134,7 +133,7 @@ const XFieldAxisConfig = ({
     columns: VizColumn[];
     field: ReturnType<typeof cartesianChartSelectors.getXAxisField> | undefined;
     xLayoutOptions: VizIndexLayoutOptions[];
-    actions: BarChartActionsType | LineChartActionsType;
+    actions: CartesianChartActionsType;
     error: VizConfigErrors['indexFieldError'];
 }) => {
     const dispatch = useVizDispatch();
@@ -203,7 +202,7 @@ const GroupByFieldAxisConfig = ({
     columns: VizColumn[];
     field: undefined | { reference: string };
     groupByOptions?: VizPivotLayoutOptions[];
-    actions: BarChartActionsType | LineChartActionsType;
+    actions: CartesianChartActionsType;
     error: VizConfigErrors['groupByFieldError'];
 }) => {
     const dispatch = useVizDispatch();
@@ -258,7 +257,7 @@ export const CartesianChartFieldConfiguration = ({
 }: {
     selectedChartType: ChartKind;
     columns: VizColumn[];
-    actions: BarChartActionsType | LineChartActionsType;
+    actions: CartesianChartActionsType;
 }) => {
     const dispatch = useVizDispatch();
     const xLayoutOptions = useVizSelector((state) =>

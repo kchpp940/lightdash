@@ -23,8 +23,7 @@ import {
 import { selectProjectUuid } from '../../../features/sqlRunner/store/sqlRunnerSlice';
 import { useProjectColorPalette } from '../../../hooks/appearance/useProjectColorPalette';
 import { Config } from '../../VisualizationConfigs/common/Config';
-import { type BarChartActionsType } from '../store/barChartSlice';
-import { type LineChartActionsType } from '../store/lineChartSlice';
+import { type CartesianChartActionsType } from '../store/cartesianChartBaseSlice';
 import { selectCurrentCartesianChartState } from '../store/selectors';
 import classes from './CartesianChartSeries.module.css';
 import { SingleSeriesConfiguration } from './SingleSeriesConfiguration';
@@ -41,7 +40,7 @@ export const CartesianChartSeries = ({
     actions,
 }: {
     selectedChartType: ChartKind;
-    actions: BarChartActionsType | LineChartActionsType;
+    actions: CartesianChartActionsType;
 }) => {
     const projectUuid = useAppSelector(selectProjectUuid);
     const { data: resolvedPalette } = useProjectColorPalette(
