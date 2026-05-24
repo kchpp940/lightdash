@@ -4,16 +4,18 @@ import { IconLayoutSidebarLeftExpand } from '@tabler/icons-react';
 import { useEffect } from 'react';
 import { Provider } from 'react-redux';
 import { useLocation, useNavigate, useParams } from 'react-router';
-import { useMount } from 'react-use';
+import { useMount, useUnmount } from 'react-use';
 import ErrorState from '../components/common/ErrorState';
 import MantineIcon from '../components/common/MantineIcon';
 import Page from '../components/common/Page/Page';
-import { setChartConfig } from '../components/DataViz/store/actions/commonChartActions';
+import {
+    resetChartState,
+    setChartConfig,
+} from '../components/DataViz/store/actions/commonChartActions';
 import { Sidebar } from '../features/sqlRunner';
 import { ContentPanel } from '../features/sqlRunner/components/ContentPanel';
 import { Header } from '../features/sqlRunner/components/Header';
 import { useSavedSqlChart } from '../features/sqlRunner/hooks/useSavedSqlCharts';
-import { useRestoreSqlChart } from '../features/sqlRunner/hooks/useRestoreSqlChart';
 import { useSqlRunnerShareUrl } from '../features/sqlRunner/hooks/useSqlRunnerShareUrl';
 import { store } from '../features/sqlRunner/store';
 import {
@@ -21,11 +23,13 @@ import {
     useAppSelector,
 } from '../features/sqlRunner/store/hooks';
 import {
+    resetState,
     setFetchResultsOnLoad,
     setMode,
     setParameterValues,
     setProjectUuid,
     setQuoteChar,
+    setSavedChartData,
     setSidebarOpen,
     setSql,
     setState,
@@ -81,6 +85,10 @@ const SqlRunner = ({
             }
         }
     }, [shareState, dispatch, showToastError]);
+    useUnmount(() => {
+        dispatch(resetState());
+        dispatch(resetChartState());
+    });
 
     useMount(() => {
         const shouldFetch = !!isEditMode || !!virtualViewState;
@@ -129,10 +137,12 @@ const SqlRunner = ({
         slug: params.slug,
     });
 
-    // Centralise the "restore saved chart" lifecycle (dispatch + unmount reset)
-    // behind a dedicated hook so the page itself stays agnostic about the exact
-    // mechanics of how the Redux wiring.
-    useRestoreSqlChart({ data });
+    useEffect(() => {
+        if (data) {
+            dispatch(setSavedChartData(data));
+            dispatch(setChartConfig(data.config));
+        }
+    }, [dispatch, data]);
 
     useEffect(() => {
         if (project?.warehouseConnection?.type) {
