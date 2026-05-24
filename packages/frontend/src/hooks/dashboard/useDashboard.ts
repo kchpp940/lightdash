@@ -1,4 +1,6 @@
 import {
+    ExportFormat,
+    ExportResultType,
     formatDate,
     type ApiError,
     type ApiJobScheduledResponse,
@@ -12,6 +14,7 @@ import {
     type DashboardVersion,
     type DateGranularity,
     type SavedChartsInfoForDashboardAvailableFilters,
+    type UnifiedExportResponse,
     type UpdateDashboard,
 } from '@lightdash/common';
 import { IconArrowRight } from '@tabler/icons-react';
@@ -374,6 +377,154 @@ export const useExportCsvDashboard = () => {
                 showToastApiError({
                     key: 'dashboard_export_toast',
                     title: `Failed to export ${data.dashboard.name}`,
+                    apiError: error,
+                });
+            },
+        },
+    );
+};
+
+type UnifiedExportParams = {
+    dashboard: Dashboard;
+    format: ExportFormat;
+    gridWidth?: number;
+    queryFilters?: string;
+    isPreview?: boolean;
+    filters?: DashboardFilters;
+    dateZoomGranularity?: DateGranularity | string;
+    selectedTabs?: string[] | null;
+};
+
+const exportDashboardUnified = async (
+    id: string, params: UnifiedExportParams) => {
+    const { format, ...rest } = params;
+    return lightdashApi<UnifiedExportResponse>({
+        url: `/dashboards/${id}/export`,
+        method: 'POST',
+        body: JSON.stringify({
+            format,
+            ...rest,
+        }),
+    });
+};
+
+export const useExportDashboardUnified = () => {
+    const { showToastSuccess, showToastApiError, showToastInfo, showToastError, showToastWarning } =
+        useToaster();
+    return useMutation<
+        UnifiedExportResponse,
+        ApiError,
+        UnifiedExportParams
+    >(
+        (data) => exportDashboardUnified(data.dashboard.uuid, data),
+        {
+            mutationKey: ['export_dashboard_unified'],
+            onMutate: (data) => {
+                showToastInfo({
+                    key: 'dashboard_export_toast',
+                    title: data.isPreview
+                        ? `Generating preview for ${data.dashboard.name}`
+                        : `${data.dashboard.name} is being exported. This might take a few seconds.`,
+                    autoClose: false,
+                    loading: true,
+                });
+            },
+            onSuccess: async (result, data) => {
+                switch (result.resultType) {
+                    case ExportResultType.IMAGE_URL:
+                    case ExportResultType.PDF_URL:
+                        if (result.url) {
+                            if (!data.isPreview)
+                                window.open(result.url, '_blank');
+                            showToastSuccess({
+                                key: 'dashboard_export_toast',
+                                title: data.isPreview
+                                    ? 'Success!'
+                                    : `Success! ${data.dashboard.name} was exported.`,
+                            });
+                        }
+                        break;
+                    case ExportResultType.JOB_ID:
+                        if (result.jobId) {
+                            pollJobStatus(result.jobId)
+                                .then(async (details) => {
+                                    if (details?.url) {
+                                        const link =
+                                            document.createElement('a');
+                                        link.href = details.url;
+                                        link.setAttribute(
+                                            'download',
+                                            `${data.dashboard.name}-${formatDate(
+                                                Date.now(),
+                                            )}`,
+                                        );
+                                        document.body.appendChild(link);
+                                        link.click();
+                                        link.remove();
+
+                                        const numFailures = Number(
+                                            details.numFailures ?? 0,
+                                        );
+                                        if (numFailures > 0) {
+                                            showToastWarning({
+                                                key: 'dashboard_export_toast',
+                                                title: `${data.dashboard.name} was exported with ${numFailures} failed chart(s).`,
+                                                subtitle:
+                                                    'Some charts could not be exported. The download contains only the successful ones.',
+                                            });
+                                        } else {
+                                            showToastSuccess({
+                                                key: 'dashboard_export_toast',
+                                                title: `Success! ${data.dashboard.name} was exported.`,
+                                            });
+                                        }
+                                    } else {
+                                        showToastError({
+                                            key: 'dashboard_export_toast',
+                                            title: `Missing file url for ${data.dashboard.name}`,
+                                            subtitle: 'Something went wrong',
+                                        });
+                                    }
+                                })
+                                .catch((error: Error) => {
+                                    showToastError({
+                                        key: 'dashboard_export_toast',
+                                        title: `Failed to export ${data.dashboard.name}`,
+                                        subtitle: error.message,
+                                    });
+                                });
+                        }
+                        break;
+                    case ExportResultType.DOWNLOAD_URL:
+                        if (result.url) {
+                            const link = document.createElement('a');
+                            link.href = result.url;
+                            link.setAttribute(
+                                'download',
+                                result.fileName ??
+                                    `${data.dashboard.name}-${formatDate(
+                                        Date.now(),
+                                    )}`,
+                            );
+                            document.body.appendChild(link);
+                            link.click();
+                            link.remove();
+                            showToastSuccess({
+                                key: 'dashboard_export_toast',
+                                title: `Success! ${data.dashboard.name} was exported.`,
+                            });
+                        }
+                        break;
+                    default:
+                        break;
+                }
+            },
+            onError: ({ error }, data) => {
+                showToastApiError({
+                    key: 'dashboard_export_toast',
+                    title: data.isPreview
+                        ? `Failed to generate preview for ${data.dashboard.name}`
+                        : `Failed to export ${data.dashboard.name}`,
                     apiError: error,
                 });
             },

@@ -274,21 +274,6 @@ apiV1Router.get('/health', async (req, res, next) => {
         .catch(next);
 });
 
-apiV1Router.get('/preflight', async (req, res, next) => {
-    try {
-        const { readAllPreflightsFromDisk } = await import(
-            '../preflight/index'
-        );
-        const summaries = readAllPreflightsFromDisk();
-        res.json({
-            status: 'ok',
-            results: summaries,
-        });
-    } catch (error) {
-        next(error);
-    }
-});
-
 apiV1Router.get('/flash', (req, res) => {
     res.json({
         status: 'ok',

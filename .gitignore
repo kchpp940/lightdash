@@ -30,7 +30,6 @@ packages/e2e/lightdash
 
 # development
 lightdash_dev.yml
-.preflight/
 
 # production
 /packages/frontend/build

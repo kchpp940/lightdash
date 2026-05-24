@@ -136,19 +136,33 @@ dashboardRouter.post(
     isAuthenticated,
     async (req, res, next) => {
         try {
-            const results = await req.services
-                .getUnfurlService()
-                .exportDashboard(
-                    req.params.dashboardUuid,
-                    req.body.queryFilters,
-                    req.body.gridWidth,
-                    req.user!,
-                    req.body.selectedTabs,
+            const { dashboardUuid } = req.params;
+            const projectUuid =
+                typeof req.query.projectUuid === 'string'
+                    ? req.query.projectUuid
+                    : undefined;
+
+            const format = (req.body.format ?? 'image') as string;
+
+            const exportParams = {
+                format,
+                ...req.body,
+            };
+
+            const result = await req.services
+                .getExportService()
+                .executeDashboardExportUnified(
+                    {
+                        projectUuid: projectUuid ?? '',
+                        dashboardUuid,
+                        params: exportParams,
+                    },
+                    req.account!,
                 );
 
             res.json({
                 status: 'ok',
-                results,
+                results: result,
             });
         } catch (e) {
             next(e);
@@ -162,27 +176,29 @@ dashboardRouter.post(
     isAuthenticated,
     async (req, res, next) => {
         try {
-            const { selectedTabs } = req.body;
-            const validatedSelectedTabs =
-                Array.isArray(selectedTabs) &&
-                selectedTabs.length > 0 &&
-                selectedTabs.every((t: unknown) => typeof t === 'string')
-                    ? (selectedTabs as string[])
-                    : null;
+            const { dashboardUuid } = req.params;
+            const projectUuid =
+                typeof req.query.projectUuid === 'string'
+                    ? req.query.projectUuid
+                    : undefined;
 
-            const results = await req.services
-                .getCsvService()
-                .scheduleExportCsvDashboard(
+            const result = await req.services
+                .getExportService()
+                .executeDashboardExportUnified(
+                    {
+                        projectUuid: projectUuid ?? '',
+                        dashboardUuid,
+                        params: {
+                            format: 'csv',
+                            ...req.body,
+                        },
+                    },
                     req.account!,
-                    req.params.dashboardUuid,
-                    req.body.filters,
-                    validatedSelectedTabs,
-                    req.body.dateZoomGranularity,
                 );
 
             res.json({
                 status: 'ok',
-                results,
+                results: result,
             });
         } catch (e) {
             next(e);

@@ -95,9 +95,6 @@
         "typescript": "6.0.3"
     },
     "scripts": {
-        "healthcheck": "./scripts/healthcheck.sh",
-        "healthcheck:offline": "./scripts/healthcheck.sh --offline",
-        "healthcheck:skip-ports": "./scripts/healthcheck.sh --skip-ports",
         "formula:build": "pnpm -F formula build",
         "formula:test": "pnpm -F formula test",
         "formula:test:fast": "pnpm -F formula-tests test:fast",
@@ -169,12 +166,6 @@
         "fix-format": "turbo run fix-format --filter=@lightdash/common --filter=@lightdash/warehouses --filter=backend --filter=@lightdash/frontend --filter=e2e --filter=@lightdash/cli --filter=api-tests",
         "test": "turbo run test --filter=@lightdash/common --filter=@lightdash/warehouses --filter=backend --filter=@lightdash/frontend --filter=e2e --filter=@lightdash/cli --filter=api-tests",
         "dev": "pnpm -r --stream --parallel -F common -F warehouses -F backend -F frontend run dev",
-        "dev:healthcheck": "pnpm healthcheck && pnpm -r --stream --parallel -F common -F warehouses -F backend -F frontend run dev",
-        "predev": "./scripts/healthcheck.sh",
-        "prestart": "./scripts/healthcheck.sh",
-        "prebackend-dev": "./scripts/healthcheck.sh",
-        "prebackend-start": "./scripts/healthcheck.sh",
-        "prepm2:start": "./scripts/healthcheck.sh",
         "build": "turbo run build --filter=@lightdash/common --filter=@lightdash/warehouses --filter=backend --filter=@lightdash/frontend",
         "build-published-packages": "pnpm -r --stream --sequential -F common -F warehouses -F query-sdk -F cli -F formula build && pnpm frontend-build-sdk",
         "release-packages": "pnpm -r --stream --sequential -F common -F warehouses -F query-sdk -F cli -F frontend release",
