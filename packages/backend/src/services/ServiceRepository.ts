@@ -22,7 +22,6 @@ import { CsvService } from './CsvService/CsvService';
 import { DashboardService } from './DashboardService/DashboardService';
 import { DeployService } from './DeployService';
 import { DownloadFileService } from './DownloadFileService/DownloadFileService';
-import { ExportService } from './ExportService/ExportService';
 import { FavoritesService } from './FavoritesService/FavoritesService';
 import { FeatureFlagService } from './FeatureFlag/FeatureFlagService';
 import { FunnelService } from './FunnelService/FunnelService';
@@ -77,7 +76,6 @@ interface ServiceManifest {
     dashboardService: DashboardService;
     deployService: DeployService;
     downloadFileService: DownloadFileService;
-    exportService: ExportService;
     favoritesService: FavoritesService;
     gitIntegrationService: GitIntegrationService;
     githubAppService: GithubAppService;
@@ -401,19 +399,6 @@ export class ServiceRepository
                 new DownloadFileService({
                     lightdashConfig: this.context.lightdashConfig,
                     downloadFileModel: this.models.getDownloadFileModel(),
-                }),
-        );
-    }
-
-    public getExportService(): ExportService {
-        return this.getService(
-            'exportService',
-            () =>
-                new ExportService({
-                    lightdashConfig: this.context.lightdashConfig,
-                    analytics: this.context.lightdashAnalytics,
-                    csvService: this.getCsvService(),
-                    unfurlService: this.getUnfurlService(),
                 }),
         );
     }

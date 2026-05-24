@@ -1,9 +1,4 @@
-import {
-    type Dashboard,
-    ExportFormat,
-    ExportMode,
-    getExportFormatsForMode,
-} from '@lightdash/common';
+import { type Dashboard } from '@lightdash/common';
 import {
     Button,
     Checkbox,
@@ -22,11 +17,14 @@ import {
     IconLayoutDashboard,
     IconScreenshot,
 } from '@tabler/icons-react';
-import { useCallback, useMemo, useState, type FC } from 'react';
+import { useCallback, useState, type FC } from 'react';
 import { useLocation } from 'react-router';
 import { PreviewAndCustomizeScreenshot } from '../../../features/preview';
 import { CUSTOM_WIDTH_OPTIONS } from '../../../features/scheduler/constants';
-import { useExportDashboardUnified } from '../../../hooks/dashboard/useDashboard';
+import {
+    useExportCsvDashboard,
+    useExportDashboard,
+} from '../../../hooks/dashboard/useDashboard';
 import useDashboardContext from '../../../providers/Dashboard/useDashboardContext';
 import Callout from '../Callout';
 import MantineIcon from '../MantineIcon';
@@ -46,14 +44,11 @@ export const DashboardExportModal: FC<DashboardExportModalProps> = ({
     gridWidth,
     dashboard,
 }) => {
-    const [exportType, setExportType] = useState<ExportFormat>(ExportFormat.IMAGE);
+    const [exportType, setExportType] = useState<'image' | 'csv'>('image');
     const location = useLocation();
 
-    const directExportFormats = getExportFormatsForMode(ExportMode.DIRECT);
-
-    const exportDashboardMutation = useExportDashboardUnified();
-
     // CSV export state
+    const exportCsvDashboardMutation = useExportCsvDashboard();
     const dashboardFilters = useDashboardContext((c) => c.allFilters);
     const dateZoomGranularity = useDashboardContext(
         (c) => c.dateZoomGranularity,
@@ -64,6 +59,7 @@ export const DashboardExportModal: FC<DashboardExportModalProps> = ({
     const [previewChoice, setPreviewChoice] = useState<
         (typeof CUSTOM_WIDTH_OPTIONS)[number]['value'] | undefined
     >(CUSTOM_WIDTH_OPTIONS[1].value);
+    const exportDashboardMutation = useExportDashboard();
 
     const isDashboardTabsAvailable =
         dashboard?.tabs !== undefined && dashboard.tabs.length > 0;
@@ -96,95 +92,83 @@ export const DashboardExportModal: FC<DashboardExportModalProps> = ({
         ? previews[getPreviewKey(previewChoice)]
         : undefined;
 
-    const getSelectedTabsForExport = useCallback(() => {
-        if (
-            isDashboardTabsAvailable &&
-            !allTabsSelected &&
-            selectedTabs.length > 0
-        ) {
-            return selectedTabs;
-        }
-        return null;
-    }, [isDashboardTabsAvailable, allTabsSelected, selectedTabs]);
+    const handleCsvExport = useCallback(() => {
+        exportCsvDashboardMutation.mutate({
+            dashboard,
+            filters: dashboardFilters,
+            dateZoomGranularity: dateZoomGranularity,
+            selectedTabs:
+                isDashboardTabsAvailable &&
+                !allTabsSelected &&
+                selectedTabs.length > 0
+                    ? selectedTabs
+                    : null,
+        });
+        onClose();
+    }, [
+        exportCsvDashboardMutation,
+        dashboard,
+        dashboardFilters,
+        dateZoomGranularity,
+        isDashboardTabsAvailable,
+        allTabsSelected,
+        selectedTabs,
+        onClose,
+    ]);
 
-    const handleExport = useCallback(() => {
-        const tabsForExport = getSelectedTabsForExport();
-
-        if (exportType === ExportFormat.IMAGE) {
-            if (
-                previewChoice &&
-                previews[getPreviewKey(previewChoice)]
-            ) {
-                window.open(
-                    previews[getPreviewKey(previewChoice)],
-                    '_blank',
-                );
-                return;
-            }
+    const handleImageExport = useCallback(() => {
+        if (previewChoice && previews[getPreviewKey(previewChoice)]) {
+            window.open(previews[getPreviewKey(previewChoice)], '_blank');
+            return;
         }
 
         const queryParams = new URLSearchParams(location.search);
 
-        const exportParams = {
+        exportDashboardMutation.mutate({
             dashboard,
-            format: exportType,
-            selectedTabs: tabsForExport,
             gridWidth: undefined,
-            queryFilters:
-                exportType === ExportFormat.IMAGE
-                    ? `?${queryParams.toString()}`
-                    : undefined,
-            filters:
-                exportType === ExportFormat.CSV
-                    ? dashboardFilters
-                    : undefined,
-            dateZoomGranularity:
-                exportType === ExportFormat.CSV
-                    ? dateZoomGranularity
-                    : undefined,
-        };
-
-        exportDashboardMutation.mutate(exportParams);
-
-        if (exportType === ExportFormat.CSV) {
-            onClose();
-        }
+            queryFilters: `?${queryParams.toString()}`,
+            selectedTabs:
+                isDashboardTabsAvailable &&
+                !allTabsSelected &&
+                selectedTabs.length > 0
+                    ? selectedTabs
+                    : null,
+        });
     }, [
-        exportType,
-        getSelectedTabsForExport,
-        exportDashboardMutation,
-        dashboard,
-        dashboardFilters,
-        dateZoomGranularity,
-        onClose,
         previewChoice,
         previews,
         getPreviewKey,
+        exportDashboardMutation,
         location.search,
+        dashboard,
+        isDashboardTabsAvailable,
+        allTabsSelected,
+        selectedTabs,
     ]);
-
-    const isExportLoading = useMemo(() => {
-        return exportDashboardMutation.isLoading;
-    }, [exportDashboardMutation.isLoading]);
 
     const handlePreviewClick = useCallback(async () => {
         const queryParams = new URLSearchParams(location.search);
 
-        const result = await exportDashboardMutation.mutateAsync({
+        const url = await exportDashboardMutation.mutateAsync({
             dashboard,
-            format: ExportFormat.IMAGE,
             gridWidth: previewChoice ? parseInt(previewChoice) : undefined,
             queryFilters: `?${queryParams.toString()}`,
             isPreview: true,
-            selectedTabs: getSelectedTabsForExport(),
+            selectedTabs:
+                isDashboardTabsAvailable &&
+                !allTabsSelected &&
+                selectedTabs.length > 0
+                    ? selectedTabs
+                    : null,
         });
 
         // Store the preview with the proper key
-        if (previewChoice && result.imageUrl) {
+        if (previewChoice) {
             const key = getPreviewKey(previewChoice);
             setPreviews((prev) => ({
                 ...prev,
-                [key]: result.imageUrl,
+                [key]: url,
             }));
         }
     }, [
@@ -192,35 +176,36 @@ export const DashboardExportModal: FC<DashboardExportModalProps> = ({
         exportDashboardMutation,
         dashboard,
         previewChoice,
-        getSelectedTabsForExport,
+        isDashboardTabsAvailable,
+        allTabsSelected,
+        selectedTabs,
         getPreviewKey,
     ]);
 
     const renderActions = () => {
-        const exportFormatDef = directExportFormats.find(
-            (def) => def.format === exportType,
-        );
+        if (exportType === 'csv') {
+            return (
+                <Button
+                    onClick={handleCsvExport}
+                    leftSection={<MantineIcon icon={IconCsv} />}
+                >
+                    Export CSV
+                </Button>
+            );
+        }
 
         return (
             <Button
-                loading={isExportLoading}
-                onClick={handleExport}
+                loading={exportDashboardMutation.isLoading}
+                onClick={handleImageExport}
                 disabled={!hasTilesInSelectedTabs()}
                 leftSection={
                     <MantineIcon
-                        icon={
-                            exportType === ExportFormat.CSV
-                                ? IconCsv
-                                : previewChoice
-                                  ? IconScreenshot
-                                  : IconFileExport
-                        }
+                        icon={previewChoice ? IconScreenshot : IconFileExport}
                     />
                 }
             >
-                {exportType === ExportFormat.CSV
-                    ? `Export ${exportFormatDef?.label ?? 'CSV'}`
-                    : 'Export dashboard'}
+                Export dashboard
             </Button>
         );
     };
@@ -238,18 +223,18 @@ export const DashboardExportModal: FC<DashboardExportModalProps> = ({
                 <Stack gap="xs">
                     <Input.Label>Export format</Input.Label>
                     <SegmentedControl
-                        data={directExportFormats.map((def) => ({
-                            label: def.label,
-                            value: def.format,
-                        }))}
+                        data={[
+                            { label: 'Image', value: 'image' },
+                            { label: '.csv', value: 'csv' },
+                        ]}
                         w="min-content"
                         radius="md"
                         value={exportType}
                         onChange={(value) =>
-                            setExportType(value as ExportFormat)
+                            setExportType(value as 'image' | 'csv')
                         }
                     />
-                    {exportType === ExportFormat.CSV && (
+                    {exportType === 'csv' && (
                         <Text fs="italic" fz="sm" c="dimmed">
                             All charts from all tabs will be exported as tables
                             in a ZIP file.
@@ -257,7 +242,7 @@ export const DashboardExportModal: FC<DashboardExportModalProps> = ({
                     )}
                 </Stack>
 
-                {exportType === ExportFormat.CSV && (
+                {exportType === 'csv' && (
                     <>
                         {!!dateZoomGranularity && (
                             <Callout
@@ -344,7 +329,7 @@ export const DashboardExportModal: FC<DashboardExportModalProps> = ({
                     </Stack>
                 )}
 
-                {exportType === ExportFormat.IMAGE && (
+                {exportType === 'image' && (
                     <Stack gap="xs">
                         <PreviewAndCustomizeScreenshot
                             containerWidth={gridWidth}

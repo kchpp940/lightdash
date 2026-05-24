@@ -8,7 +8,6 @@ import {
     type VizColumn,
     type VizSortBy,
     type VizTableColumnsConfig,
-    type VizTableConfig,
     type WarehouseTypes,
     formatSql,
 } from '@lightdash/common';
@@ -17,6 +16,7 @@ import { createSlice } from '@reduxjs/toolkit';
 import { createSelector } from 'reselect';
 import { type MonacoHighlightChar } from '../components/SqlEditor';
 import { SqlRunnerResultsRunnerFrontend } from '../runners/SqlRunnerResultsRunnerFrontend';
+import { buildDefaultColumnConfig } from '../utils/buildDefaultColumnConfig';
 import { createHistoryReducer, withHistory, type WithHistory } from './history';
 import { prepareAndFetchChartData, runSqlQuery } from './thunks';
 
@@ -352,24 +352,7 @@ export const sqlRunnerSlice = createSlice({
                 }
 
                 state.sqlColumns = action.payload.columns;
-                // Set the initial results table config
-                const columns = Object.keys(action.payload.results[0]).reduce<
-                    VizTableConfig['columns']
-                >(
-                    (acc, key) => ({
-                        ...acc,
-                        [key]: {
-                            visible: true,
-                            reference: key,
-                            label: key,
-                            frozen: true,
-                            order: undefined,
-                        },
-                    }),
-                    {},
-                );
-                // Set static results table
-                // TODO: should this be in a separate slice?
+                const columns = buildDefaultColumnConfig(action.payload.results);
                 state.resultsTableConfig = {
                     columns,
                 };

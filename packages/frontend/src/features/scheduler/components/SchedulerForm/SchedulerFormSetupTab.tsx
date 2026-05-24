@@ -1,9 +1,7 @@
 import {
-    ExportFormat,
     FeatureFlags,
     formatMinutesOffset,
     getItemId,
-    getExportFormatDefinition,
     getTzMinutesOffset,
     NotificationFrequency,
     SchedulerFormat,
@@ -316,20 +314,20 @@ export const SchedulerFormSetupTab: FC<Props> = ({
                                 radius="md"
                                 data={[
                                     {
-                                        label: getExportFormatDefinition(ExportFormat.CSV)?.label ?? '.csv',
+                                        label: '.csv',
                                         value: SchedulerFormat.CSV,
                                     },
                                     {
-                                        label: getExportFormatDefinition(ExportFormat.XLSX)?.label ?? '.xlsx',
+                                        label: '.xlsx',
                                         value: SchedulerFormat.XLSX,
                                     },
                                     {
-                                        label: getExportFormatDefinition(ExportFormat.IMAGE)?.label ?? 'Image',
+                                        label: 'Image',
                                         value: SchedulerFormat.IMAGE,
                                         disabled: isImageDisabled,
                                     },
                                     {
-                                        label: getExportFormatDefinition(ExportFormat.PDF)?.label ?? 'PDF',
+                                        label: 'PDF',
                                         value: SchedulerFormat.PDF,
                                         disabled:
                                             isImageDisabled ||
