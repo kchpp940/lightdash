@@ -5,6 +5,7 @@ import {
 } from '@lightdash/common';
 import { useEffect, useReducer, useRef } from 'react';
 import { useLocation } from 'react-router';
+import { readSavedFilterOverridesFromUrl } from '../providers/Dashboard/dashboardStateAdapter/dashboardStateUrl';
 import useToaster from './toaster/useToaster';
 
 // Lock state is metadata of the saved dashboard, not something the URL
@@ -18,20 +19,12 @@ const sanitizeOverrideRule = (
     return rest;
 };
 
-const sanitizeOverrideState = (state: {
-    dimensions?: (DashboardFilterRuleOverride & {
-        lockedTabUuids?: string[];
-    })[];
-    metrics?: (DashboardFilterRuleOverride & {
-        lockedTabUuids?: string[];
-    })[];
-    tableCalculations?: (DashboardFilterRuleOverride & {
-        lockedTabUuids?: string[];
-    })[];
-}): Record<keyof DashboardFilters, DashboardFilterRuleOverride[]> => ({
-    dimensions: (state.dimensions ?? []).map(sanitizeOverrideRule),
-    metrics: (state.metrics ?? []).map(sanitizeOverrideRule),
-    tableCalculations: (state.tableCalculations ?? []).map(
+const sanitizeOverrideState = (
+    state: DashboardFilters | undefined,
+): Record<keyof DashboardFilters, DashboardFilterRuleOverride[]> => ({
+    dimensions: (state?.dimensions ?? []).map(sanitizeOverrideRule),
+    metrics: (state?.metrics ?? []).map(sanitizeOverrideRule),
+    tableCalculations: (state?.tableCalculations ?? []).map(
         sanitizeOverrideRule,
     ),
 });
@@ -109,22 +102,20 @@ const reducer = (
 export const useSavedDashboardFiltersOverrides = () => {
     const { search } = useLocation();
     const { showToastWarning } = useToaster();
-    const searchParams = new URLSearchParams(search);
-    const overridesForSavedDashboardFiltersParam = searchParams.get('filters');
     const parseErrorRef = useRef(false);
 
     const [state, dispatch] = useReducer(
         reducer,
-        overridesForSavedDashboardFiltersParam,
-        (param) => {
+        search,
+        (searchValue) => {
             const empty = {
                 dimensions: [],
                 metrics: [],
                 tableCalculations: [],
             };
-            if (!param) return empty;
             try {
-                return sanitizeOverrideState(JSON.parse(param));
+                const parsed = readSavedFilterOverridesFromUrl(searchValue);
+                return parsed ? sanitizeOverrideState(parsed) : empty;
             } catch {
                 parseErrorRef.current = true;
                 return empty;

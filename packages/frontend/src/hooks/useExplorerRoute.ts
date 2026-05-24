@@ -28,6 +28,7 @@ import {
     useExplorerSelector,
 } from '../features/explorer/store';
 import useApp from '../providers/App/useApp';
+import { readDateZoomFromUrl } from '../providers/Dashboard/dashboardStateAdapter/dashboardStateUrl';
 import {
     defaultQueryExecution,
     defaultState,
@@ -117,18 +118,7 @@ export const useDateZoomGranularitySearch = ():
     | string
     | undefined => {
     const { search } = useLocation();
-
-    const searchParams = new URLSearchParams(search);
-    const dateZoomParam = searchParams.get('dateZoom');
-    if (!dateZoomParam) return undefined;
-
-    const standardMatch = Object.values(DateGranularity).find(
-        (granularity) =>
-            granularity.toLowerCase() === dateZoomParam.toLowerCase(),
-    );
-    // Return standard match if found, otherwise use the param directly
-    // (supports custom granularity keys like "slt_week")
-    return standardMatch ?? dateZoomParam;
+    return readDateZoomFromUrl(search);
 };
 
 // To handle older url params where exploreName wasn't required

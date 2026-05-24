@@ -5,21 +5,12 @@ import {
     type DashboardTile,
 } from '@lightdash/common';
 import { useCallback, useEffect, useState } from 'react';
-
-const tilesKey = (dashboardUuid: string) =>
-    `unsavedDashboardTiles:${dashboardUuid}`;
-const tabsKey = (dashboardUuid: string) => `dashboardTabs:${dashboardUuid}`;
-const filtersKey = (dashboardUuid: string) =>
-    `unsavedDashboardFilters:${dashboardUuid}`;
-const activeTabKey = (dashboardUuid: string) =>
-    `activeTabUuid:${dashboardUuid}`;
-const hasChangesKey = (dashboardUuid: string) =>
-    `hasDashboardChanges:${dashboardUuid}`;
+import { DASHBOARD_STORAGE_KEYS } from '../../providers/Dashboard/dashboardStateAdapter/dashboardStateStorage';
 
 const getIsEditingDashboardChart = () => {
     return (
-        !!sessionStorage.getItem('fromDashboard') ||
-        !!sessionStorage.getItem('dashboardUuid')
+        !!sessionStorage.getItem(DASHBOARD_STORAGE_KEYS.FROM_DASHBOARD) ||
+        !!sessionStorage.getItem(DASHBOARD_STORAGE_KEYS.DASHBOARD_UUID)
     );
 };
 
@@ -39,28 +30,35 @@ const useDashboardStorage = () => {
     }, []);
 
     const clearIsEditingDashboardChart = useCallback(() => {
-        sessionStorage.removeItem('fromDashboard');
-        sessionStorage.removeItem('dashboardUuid');
+        sessionStorage.removeItem(DASHBOARD_STORAGE_KEYS.FROM_DASHBOARD);
+        sessionStorage.removeItem(DASHBOARD_STORAGE_KEYS.DASHBOARD_UUID);
         // Trigger storage event to update NavBar
         window.dispatchEvent(new Event('storage'));
     }, []);
 
     const getEditingDashboardInfo = useCallback(() => {
-        const dashboardUuid = sessionStorage.getItem('dashboardUuid');
+        const dashboardUuid = sessionStorage.getItem(
+            DASHBOARD_STORAGE_KEYS.DASHBOARD_UUID,
+        );
         return {
-            name: sessionStorage.getItem('fromDashboard'),
+            name: sessionStorage.getItem(DASHBOARD_STORAGE_KEYS.FROM_DASHBOARD),
             dashboardUuid,
             activeTabUuid: dashboardUuid
-                ? sessionStorage.getItem(activeTabKey(dashboardUuid))
+                ? sessionStorage.getItem(
+                      DASHBOARD_STORAGE_KEYS.ACTIVE_TAB(dashboardUuid),
+                  )
                 : null,
         };
     }, []);
 
     const setDashboardChartInfo = useCallback(
         (dashboardData: { name: string; dashboardUuid: string }) => {
-            sessionStorage.setItem('fromDashboard', dashboardData.name);
             sessionStorage.setItem(
-                'dashboardUuid',
+                DASHBOARD_STORAGE_KEYS.FROM_DASHBOARD,
+                dashboardData.name,
+            );
+            sessionStorage.setItem(
+                DASHBOARD_STORAGE_KEYS.DASHBOARD_UUID,
                 dashboardData.dashboardUuid,
             );
             // Trigger storage event to update NavBar
@@ -70,11 +68,15 @@ const useDashboardStorage = () => {
     );
 
     const getHasDashboardChanges = useCallback(() => {
-        const dashboardUuid = sessionStorage.getItem('dashboardUuid');
+        const dashboardUuid = sessionStorage.getItem(
+            DASHBOARD_STORAGE_KEYS.DASHBOARD_UUID,
+        );
         if (!dashboardUuid) return false;
         try {
             return JSON.parse(
-                sessionStorage.getItem(hasChangesKey(dashboardUuid)) ?? 'false',
+                sessionStorage.getItem(
+                    DASHBOARD_STORAGE_KEYS.HAS_CHANGES(dashboardUuid),
+                ) ?? 'false',
             );
         } catch {
             return false;
@@ -82,19 +84,33 @@ const useDashboardStorage = () => {
     }, []);
 
     const getDashboardActiveTabUuid = useCallback((dashboardUuid: string) => {
-        return sessionStorage.getItem(activeTabKey(dashboardUuid));
+        return sessionStorage.getItem(
+            DASHBOARD_STORAGE_KEYS.ACTIVE_TAB(dashboardUuid),
+        );
     }, []);
 
     const clearDashboardStorage = useCallback(() => {
-        const dashboardUuid = sessionStorage.getItem('dashboardUuid');
-        sessionStorage.removeItem('fromDashboard');
-        sessionStorage.removeItem('dashboardUuid');
+        const dashboardUuid = sessionStorage.getItem(
+            DASHBOARD_STORAGE_KEYS.DASHBOARD_UUID,
+        );
+        sessionStorage.removeItem(DASHBOARD_STORAGE_KEYS.FROM_DASHBOARD);
+        sessionStorage.removeItem(DASHBOARD_STORAGE_KEYS.DASHBOARD_UUID);
         if (dashboardUuid) {
-            sessionStorage.removeItem(tilesKey(dashboardUuid));
-            sessionStorage.removeItem(tabsKey(dashboardUuid));
-            sessionStorage.removeItem(filtersKey(dashboardUuid));
-            sessionStorage.removeItem(activeTabKey(dashboardUuid));
-            sessionStorage.removeItem(hasChangesKey(dashboardUuid));
+            sessionStorage.removeItem(
+                DASHBOARD_STORAGE_KEYS.UNSAVED_TILES(dashboardUuid),
+            );
+            sessionStorage.removeItem(
+                DASHBOARD_STORAGE_KEYS.TABS(dashboardUuid),
+            );
+            sessionStorage.removeItem(
+                DASHBOARD_STORAGE_KEYS.UNSAVED_FILTERS(dashboardUuid),
+            );
+            sessionStorage.removeItem(
+                DASHBOARD_STORAGE_KEYS.ACTIVE_TAB(dashboardUuid),
+            );
+            sessionStorage.removeItem(
+                DASHBOARD_STORAGE_KEYS.HAS_CHANGES(dashboardUuid),
+            );
         }
         // Trigger storage event to update NavBar
         window.dispatchEvent(new Event('storage'));
@@ -112,15 +128,21 @@ const useDashboardStorage = () => {
             dashboardTabs?: DashboardTab[],
         ) => {
             if (!dashboardUuid) return;
-            sessionStorage.setItem('fromDashboard', dashboardName ?? '');
-            sessionStorage.setItem('dashboardUuid', dashboardUuid);
             sessionStorage.setItem(
-                tilesKey(dashboardUuid),
+                DASHBOARD_STORAGE_KEYS.FROM_DASHBOARD,
+                dashboardName ?? '',
+            );
+            sessionStorage.setItem(
+                DASHBOARD_STORAGE_KEYS.DASHBOARD_UUID,
+                dashboardUuid,
+            );
+            sessionStorage.setItem(
+                DASHBOARD_STORAGE_KEYS.UNSAVED_TILES(dashboardUuid),
                 JSON.stringify(dashboardTiles ?? []),
             );
             if (dashboardTabs && dashboardTabs.length > 0) {
                 sessionStorage.setItem(
-                    tabsKey(dashboardUuid),
+                    DASHBOARD_STORAGE_KEYS.TABS(dashboardUuid),
                     JSON.stringify(dashboardTabs),
                 );
             }
@@ -129,17 +151,17 @@ const useDashboardStorage = () => {
                 dashboardFilters.metrics.length > 0
             ) {
                 sessionStorage.setItem(
-                    filtersKey(dashboardUuid),
+                    DASHBOARD_STORAGE_KEYS.UNSAVED_FILTERS(dashboardUuid),
                     JSON.stringify(dashboardFilters),
                 );
             }
             sessionStorage.setItem(
-                hasChangesKey(dashboardUuid),
+                DASHBOARD_STORAGE_KEYS.HAS_CHANGES(dashboardUuid),
                 JSON.stringify(haveTilesChanged || haveFiltersChanged),
             );
             if (activeTabUuid) {
                 sessionStorage.setItem(
-                    activeTabKey(dashboardUuid),
+                    DASHBOARD_STORAGE_KEYS.ACTIVE_TAB(dashboardUuid),
                     activeTabUuid,
                 );
             }
@@ -153,7 +175,9 @@ const useDashboardStorage = () => {
         (dashboardUuid: string): DashboardTile[] => {
             try {
                 return JSON.parse(
-                    sessionStorage.getItem(tilesKey(dashboardUuid)) ?? '[]',
+                    sessionStorage.getItem(
+                        DASHBOARD_STORAGE_KEYS.UNSAVED_TILES(dashboardUuid),
+                    ) ?? '[]',
                 );
             } catch {
                 return [];
@@ -170,7 +194,7 @@ const useDashboardStorage = () => {
             >,
         ) => {
             sessionStorage.setItem(
-                tilesKey(dashboardUuid),
+                DASHBOARD_STORAGE_KEYS.UNSAVED_TILES(dashboardUuid),
                 JSON.stringify(unsavedDashboardTiles),
             );
         },

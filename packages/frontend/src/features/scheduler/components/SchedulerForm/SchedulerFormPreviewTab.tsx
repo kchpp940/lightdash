@@ -1,5 +1,4 @@
 import {
-    applyDimensionOverrides,
     type Dashboard,
     type DashboardFilterRule,
     type DashboardScheduler,
@@ -9,6 +8,9 @@ import { IconInfoCircle } from '@tabler/icons-react';
 import { useCallback, useState, type FC } from 'react';
 import MantineIcon from '../../../../components/common/MantineIcon';
 import { useExportDashboard } from '../../../../hooks/dashboard/useDashboard';
+import {
+    buildSchedulerFilterQueryString,
+} from '../../../../providers/Dashboard/dashboardStateAdapter';
 import { PreviewAndCustomizeScreenshot } from '../../../preview';
 import { CUSTOM_WIDTH_OPTIONS } from '../../constants';
 
@@ -32,22 +34,10 @@ export const SchedulerFormPreviewTab: FC<Props> = ({
     const exportDashboardMutation = useExportDashboard();
 
     const getSchedulerFilterOverridesQueryString = useCallback(() => {
-        if (schedulerFilters) {
-            const overriddenDimensions = applyDimensionOverrides(
-                dashboard.filters,
-                schedulerFilters,
-            );
-
-            const filtersParam = encodeURIComponent(
-                JSON.stringify({
-                    dimensions: overriddenDimensions,
-                    metrics: [],
-                    tableCalculations: [],
-                }),
-            );
-            return `?filters=${filtersParam}`;
-        }
-        return '';
+        return buildSchedulerFilterQueryString(
+            dashboard.filters,
+            schedulerFilters,
+        );
     }, [dashboard.filters, schedulerFilters]);
 
     const handlePreviewClick = useCallback(async () => {

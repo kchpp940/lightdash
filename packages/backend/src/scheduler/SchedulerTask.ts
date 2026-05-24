@@ -18,6 +18,7 @@ import {
     FieldReferenceError,
     ForbiddenError,
     formatRows,
+    friendlyName,
     getColumnOrderFromVizTableConfig,
     getCustomLabelsFromTableConfig,
     getCustomLabelsFromVizTableConfig,
@@ -55,6 +56,7 @@ import {
     NotFoundError,
     NotificationFrequency,
     NotificationPayloadBase,
+    operatorActionValue,
     ParameterError,
     ParametersValuesMap,
     PartialFailureType,
@@ -128,6 +130,10 @@ import { GoogleChatClient } from '../clients/GoogleChat/GoogleChatClient';
 import { MicrosoftTeamsClient } from '../clients/MicrosoftTeams/MicrosoftTeamsClient';
 import { SlackClient } from '../clients/Slack/SlackClient';
 import {
+    getChartAndDashboardBlocks,
+    getChartCsvResultsBlocks,
+    getChartThresholdAlertBlocks,
+    getDashboardCsvResultsBlocks,
     getDeliveryFailureRecipientBlocks,
     getNotificationChannelErrorBlocks,
 } from '../clients/Slack/SlackMessageBlocks';
@@ -161,52 +167,6 @@ import { ValidationService } from '../services/ValidationService/ValidationServi
 import { EncryptionUtil } from '../utils/EncryptionUtil/EncryptionUtil';
 import { sanitizeGenericFileName } from '../utils/FileDownloadUtils/FileDownloadUtils';
 import { SchedulerClient } from './SchedulerClient';
-import {
-    aggregateSlackBatchFailure,
-    buildBatchCompletedLogDetails,
-    buildBatchDeliveryResult,
-    buildBatchPartialFailureLogDetails,
-    buildBatchStartedLogDetails,
-    buildBatchTotalFailureLogDetails,
-    buildDeliveryPlan,
-    buildEmailCsvPayload,
-    buildEmailDashboardCsvPayload,
-    buildEmailImageNotificationPayload,
-    buildEmailThresholdImagePayload,
-    buildGenericBatchFailureMessage,
-    buildNoTargetsLogDetails,
-    buildNotificationCommonBlocks,
-    buildNotificationFooterPlan,
-    buildRenderPlan,
-    buildScheduledDeliveryCompletedLogDetails,
-    buildScheduledDeliveryErrorLogDetails,
-    buildScheduledDeliveryRenderPlan,
-    buildScheduledDeliveryThresholdNotMetLogDetails,
-    buildScheduledTargetLogDetails,
-    buildSchedulerDeliveryFailureUrl,
-    buildSchedulerDisabledLogDetails,
-    buildSchedulerErrorLogDetails,
-    buildSchedulerLogDetails,
-    buildSingleEmailTargetPayload,
-    buildSingleGoogleChatTargetPayload,
-    buildSingleMsTeamsTargetPayload,
-    buildSingleSlackTargetPayload,
-    buildSlackChartCsvPayload,
-    buildSlackDashboardCsvPayload,
-    buildSlackImageNotificationPayload,
-    buildSlackPdfFilePayload,
-    buildSlackPdfTextPayload,
-    buildSlackThresholdAlertPayload,
-    buildWebhookCsvPayload,
-    buildWebhookCsvsPayload,
-    buildWebhookImagePayload,
-    collectDeliveryResults,
-    hasAnyTarget,
-    mergeDashboardAndSchedulerFilters,
-    mergeDashboardAndSchedulerParameters,
-    pickScheduledDeliveryPage,
-    shouldIncludeExpirationWarning,
-} from './SchedulerPlans';
 
 export type SchedulerTaskArguments = {
     lightdashConfig: LightdashConfig;
@@ -471,24 +431,45 @@ export default class SchedulerTask {
         jobId: string,
         expirationSecondsOverride?: number,
     ): Promise<NotificationPayloadBase['page']> {
-        const { createdBy: userUuid, format, options } = scheduler;
-
-        const renderPlan = buildRenderPlan(scheduler);
-        const deliveryPlan = buildDeliveryPlan(scheduler);
-
         const {
+            createdBy: userUuid,
             savedChartUuid,
             dashboardUuid,
             appUuid,
-            selectedTabs,
-            customViewportWidth,
-            sendNowSchedulerFilters,
-            sendNowSchedulerParameters,
-        } = renderPlan;
+            format,
+            options,
+        } = scheduler;
+
+        let imageUrl;
+        let imageS3Key;
+        let csvUrl;
+        let csvUrls;
+        let pdfFile;
+        let failures: PartialFailure[] | undefined;
+
+        const schedulerUuid =
+            'schedulerUuid' in scheduler &&
+            typeof scheduler.schedulerUuid === 'string'
+                ? scheduler.schedulerUuid
+                : undefined;
+
+        const sendNowSchedulerFilters =
+            !schedulerUuid && isDashboardScheduler(scheduler)
+                ? scheduler.filters
+                : undefined;
+
+        const sendNowSchedulerParameters =
+            !schedulerUuid && isDashboardScheduler(scheduler)
+                ? scheduler.parameters
+                : undefined;
+
+        const selectedTabs = isDashboardScheduler(scheduler)
+            ? scheduler.selectedTabs
+            : null;
 
         const context =
-            deliveryPlan.thresholds === undefined ||
-            deliveryPlan.thresholds.length === 0
+            scheduler.thresholds === undefined ||
+            scheduler.thresholds.length === 0
                 ? QueryExecutionContext.SCHEDULED_DELIVERY
                 : QueryExecutionContext.ALERT;
 
@@ -502,22 +483,15 @@ export default class SchedulerTask {
         } = await this.getChartOrDashboard(
             savedChartUuid,
             dashboardUuid,
-            deliveryPlan.schedulerUuid,
+            schedulerUuid,
             context,
             selectedTabs,
             appUuid,
         );
 
-        let imageUrl;
-        let imageS3Key;
-        let csvUrl;
-        let csvUrls;
-        let pdfFile;
-        let failures: PartialFailure[] | undefined;
-
         const schedulerUuidParam = setUuidParam(
             'scheduler_uuid',
-            deliveryPlan.schedulerUuid,
+            schedulerUuid,
         );
         let deliveryUrl: string;
         if (appUuid) {
@@ -751,22 +725,39 @@ export default class SchedulerTask {
                                 dashboardUuid,
                             );
 
-                        const dashboardFilters = mergeDashboardAndSchedulerFilters(
-                            renderPlan,
-                            dashboard.filters,
-                            isDashboardScheduler(scheduler)
-                                ? scheduler.filters
-                                : undefined,
-                        );
+                        const dashboardFilters = dashboard.filters;
+                        const schedulerFilters = isDashboardScheduler(scheduler)
+                            ? scheduler.filters
+                            : undefined;
 
-                        const finalParameters =
-                            mergeDashboardAndSchedulerParameters(
-                                renderPlan,
-                                dashboard,
-                                isDashboardScheduler(scheduler)
-                                    ? scheduler.parameters
-                                    : undefined,
+                        if (schedulerFilters) {
+                            dashboardFilters.dimensions =
+                                applyDimensionOverrides(
+                                    dashboard.filters,
+                                    schedulerFilters,
+                                );
+                        }
+
+                        const dashboardParameters = dashboard.parameters || {};
+                        const schedulerParameters = isDashboardScheduler(
+                            scheduler,
+                        )
+                            ? scheduler.parameters
+                            : undefined;
+
+                        // Convert dashboard parameters to ParametersValuesMap format
+                        const convertedDashboardParameters: ParametersValuesMap =
+                            Object.fromEntries(
+                                Object.entries(dashboardParameters).map(
+                                    ([key, param]) => [key, param.value],
+                                ),
                             );
+
+                        // Merge scheduler parameters with dashboard parameters (scheduler parameters override)
+                        const finalParameters: ParametersValuesMap = {
+                            ...convertedDashboardParameters,
+                            ...schedulerParameters,
+                        };
 
                         const chartTiles = dashboard.tiles
                             .filter(isDashboardChartTileType)
@@ -1130,8 +1121,6 @@ export default class SchedulerTask {
                 includeLinks,
             } = scheduler;
 
-            const deliveryPlan = buildDeliveryPlan(scheduler);
-
             await this.schedulerService.logSchedulerJob({
                 task: SCHEDULER_TASKS.SEND_SLACK_NOTIFICATION,
                 schedulerUuid,
@@ -1141,11 +1130,11 @@ export default class SchedulerTask {
                 target: channel,
                 targetType: 'slack',
                 status: SchedulerJobStatus.STARTED,
-                details: buildSchedulerLogDetails({
+                details: {
                     projectUuid: notification.projectUuid,
                     organizationUuid: notification.organizationUuid,
-                    userUuid: notification.userUuid,
-                }),
+                    createdByUserUuid: notification.userUuid,
+                },
             });
 
             // Backwards compatibility for old scheduled deliveries
@@ -1178,33 +1167,31 @@ export default class SchedulerTask {
                     schedulerUuid,
                 );
 
+            const showExpirationWarning = format !== SchedulerFormat.IMAGE;
             const slackExpirationDays = Math.ceil(slackExpiration / 86400);
-            const footerPlan = buildNotificationFooterPlan({
-                channel: 'slack',
-                includeLinks,
-                cron,
-                timezone,
-                defaultTimezone: defaultSchedulerTimezone,
-                url,
-                schedulerUuid,
-                isThreshold:
-                    thresholds !== undefined && thresholds.length > 0,
-                expirationDays: slackExpirationDays,
-                includeExpirationWarning: shouldIncludeExpirationWarning(
-                    format,
-                ),
-            });
-
-            const baseBlocks = buildNotificationCommonBlocks({
-                schedulerName: name,
-                details,
+            const schedulerFooter = includeLinks
+                ? `<${url}?${setUuidParam(
+                      'scheduler_uuid',
+                      schedulerUuid,
+                  )}|scheduled delivery>`
+                : 'scheduled delivery';
+            const getBlocksArgs = {
+                title: name,
+                name: details.name,
+                description: details.description,
                 message:
-                    scheduler.message &&
-                    slackifyMarkdown(scheduler.message),
+                    scheduler.message && slackifyMarkdown(scheduler.message),
                 ctaUrl: url,
-                footerMarkdown: footerPlan.footerMarkdown,
+                footerMarkdown: `This is a ${schedulerFooter} ${getHumanReadableCronExpression(
+                    cron,
+                    timezone || defaultSchedulerTimezone,
+                )} from Lightdash.\n${
+                    showExpirationWarning
+                        ? `For security reasons, delivered files expire after *${slackExpirationDays}* days.`
+                        : ''
+                }`,
                 includeLinks,
-            });
+            };
 
             if (thresholds !== undefined && thresholds.length > 0) {
                 // We assume the threshold is possitive , so we don't need to get results here
@@ -1215,18 +1202,30 @@ export default class SchedulerTask {
                             imageUrl,
                             name,
                         );
-                    const payload = buildSlackThresholdAlertPayload({
-                        organizationUuid,
-                        channel,
-                        schedulerName: name,
-                        commonBlocks: baseBlocks,
-                        deliveryPlan,
-                        url,
+                    const thresholdFooter = includeLinks
+                        ? `<${url}?${setUuidParam(
+                              'threshold_uuid',
+                              schedulerUuid,
+                          )}|data alert>`
+                        : 'data alert';
+
+                    const expiration = slackImageUrl.expiring
+                        ? `For security reasons, delivered files expire after ${slackExpirationDays} days.`
+                        : '';
+
+                    const blocks = getChartThresholdAlertBlocks({
+                        ...getBlocksArgs,
+                        footerMarkdown: `This is a ${thresholdFooter} sent by Lightdash. ${expiration}`,
+                        imageUrl: slackImageUrl.url,
                         thresholds,
-                        slackImageUrl,
-                        expirationSeconds: slackExpiration,
+                        includeLinks,
                     });
-                    await this.slackClient.postMessage(payload);
+                    await this.slackClient.postMessage({
+                        organizationUuid,
+                        text: name,
+                        channel,
+                        blocks,
+                    });
                 } else {
                     throw new Error('Not implemented');
                 }
@@ -1238,15 +1237,21 @@ export default class SchedulerTask {
                         name,
                     );
 
-                const payload = buildSlackImageNotificationPayload({
-                    organizationUuid,
-                    channel,
-                    schedulerName: name,
-                    commonBlocks: baseBlocks,
-                    slackImageUrl,
-                    expirationSeconds: slackExpiration,
+                const expiration = slackImageUrl.expiring
+                    ? `For security reasons, delivered files expire after ${slackExpirationDays} days.`
+                    : '';
+                const blocks = getChartAndDashboardBlocks({
+                    ...getBlocksArgs,
+                    footerMarkdown: `${getBlocksArgs.footerMarkdown} ${expiration}`,
+                    imageUrl: slackImageUrl.url,
                 });
-                const message = await this.slackClient.postMessage(payload);
+
+                const message = await this.slackClient.postMessage({
+                    organizationUuid,
+                    text: name,
+                    channel,
+                    blocks,
+                });
 
                 if (pdfFile && message.ts) {
                     try {
@@ -1257,15 +1262,15 @@ export default class SchedulerTask {
                               )
                             : await fs.readFile(pdfFile.source);
 
-                        await this.slackClient.postFileToThread(
-                            buildSlackPdfFilePayload({
-                                organizationUuid,
-                                file: pdfBuffer,
-                                schedulerName: name,
-                                channelId: channel,
-                                threadTs: message.ts,
-                            }),
-                        );
+                        await this.slackClient.postFileToThread({
+                            organizationUuid,
+                            file: pdfBuffer,
+                            title: name,
+                            channelId: channel,
+                            threadTs: message.ts,
+                            filename: `${name}.pdf`,
+                            fileType: 'pdf',
+                        });
                     } catch (err) {
                         if (
                             err instanceof Error &&
@@ -1290,14 +1295,16 @@ export default class SchedulerTask {
                 // Post text message first
                 // Note: footerMarkdown already includes expiration warning
                 // because showExpirationWarning is true for PDF format
-                await this.slackClient.postMessage(
-                    buildSlackPdfTextPayload({
-                        organizationUuid,
-                        channel,
-                        schedulerName: name,
-                        commonBlocks: baseBlocks,
-                    }),
-                );
+                const blocks = getChartAndDashboardBlocks({
+                    ...getBlocksArgs,
+                });
+
+                await this.slackClient.postMessage({
+                    organizationUuid,
+                    text: name,
+                    channel,
+                    blocks,
+                });
 
                 // Post PDF file as a separate message
                 const pdfBuffer = this.fileStorageClient.isEnabled()
@@ -1306,46 +1313,46 @@ export default class SchedulerTask {
                       )
                     : await fs.readFile(pdfFile.source);
 
-                await this.slackClient.postFileToThread(
-                    buildSlackPdfFilePayload({
-                        organizationUuid,
-                        file: pdfBuffer,
-                        schedulerName: name,
-                        channelId: channel,
-                    }),
-                );
+                await this.slackClient.postFileToThread({
+                    organizationUuid,
+                    file: pdfBuffer,
+                    title: name,
+                    channelId: channel,
+                    filename: `${name}.pdf`,
+                    fileType: 'pdf',
+                });
             } else {
+                let blocks;
                 if (savedChartUuid) {
                     if (csvUrl === undefined) {
                         throw new Error('Missing CSV URL');
                     }
 
-                    await this.slackClient.postMessage(
-                        buildSlackChartCsvPayload({
-                            organizationUuid,
-                            channel,
-                            schedulerName: name,
-                            commonBlocks: baseBlocks,
-                            csvUrl,
-                        }),
-                    );
+                    blocks = getChartCsvResultsBlocks({
+                        ...getBlocksArgs,
+                        csvUrl:
+                            csvUrl.path !== '#no-results'
+                                ? csvUrl.path
+                                : undefined,
+                    });
                 } else if (dashboardUuid) {
                     if (csvUrls === undefined) {
                         throw new Error('Missing CSV URLS');
                     }
-                    await this.slackClient.postMessage(
-                        buildSlackDashboardCsvPayload({
-                            organizationUuid,
-                            channel,
-                            schedulerName: name,
-                            commonBlocks: baseBlocks,
-                            csvUrls,
-                            failures,
-                        }),
-                    );
+                    blocks = getDashboardCsvResultsBlocks({
+                        ...getBlocksArgs,
+                        csvUrls,
+                        failures,
+                    });
                 } else {
                     throw new Error('Not implemented');
                 }
+                await this.slackClient.postMessage({
+                    organizationUuid,
+                    text: name,
+                    channel,
+                    blocks,
+                });
             }
             this.analytics.track({
                 event: 'scheduler_notification_job.completed',
@@ -1410,17 +1417,15 @@ export default class SchedulerTask {
                 scheduledTime,
                 targetType: 'slack',
                 status: SchedulerJobStatus.ERROR,
-                details: buildSchedulerErrorLogDetails({
-                    error: e,
+                details: {
+                    error: translatedSlackError?.error ?? getErrorMessage(e),
+                    ...(translatedSlackError && {
+                        slackErrorCode: translatedSlackError.slackErrorCode,
+                    }),
                     projectUuid: notification.projectUuid,
                     organizationUuid: notification.organizationUuid,
-                    userUuid: notification.userUuid,
-                    formatError: (err) =>
-                        translatedSlackError?.error ?? getErrorMessage(err),
-                    extras: translatedSlackError
-                        ? { slackErrorCode: translatedSlackError.slackErrorCode }
-                        : undefined,
-                }),
+                    createdByUserUuid: notification.userUuid,
+                },
             });
 
             if (e instanceof SlackInstallationNotFoundError) {
@@ -1494,8 +1499,6 @@ export default class SchedulerTask {
                 includeLinks,
             } = scheduler;
 
-            const deliveryPlan = buildDeliveryPlan(scheduler);
-
             await this.schedulerService.logSchedulerJob({
                 task: SCHEDULER_TASKS.SEND_MSTEAMS_NOTIFICATION,
                 schedulerUuid,
@@ -1505,11 +1508,11 @@ export default class SchedulerTask {
                 target: webhook,
                 targetType: 'msteams',
                 status: SchedulerJobStatus.STARTED,
-                details: buildSchedulerLogDetails({
+                details: {
                     projectUuid: notification.projectUuid,
                     organizationUuid: notification.organizationUuid,
-                    userUuid: notification.userUuid,
-                }),
+                    createdByUserUuid: notification.userUuid,
+                },
             });
 
             // Backwards compatibility for old scheduled deliveries
@@ -1537,58 +1540,53 @@ export default class SchedulerTask {
                 failures,
             } = notificationPageData;
 
+            const schedulerType =
+                thresholds !== undefined && thresholds.length > 0
+                    ? 'data alert'
+                    : 'scheduled delivery';
+            const schedulerFooter = includeLinks
+                ? `<a href="${url}">${schedulerType}</a>`
+                : schedulerType;
+
             const defaultSchedulerTimezone =
                 await this.schedulerService.getSchedulerDefaultTimezone(
                     schedulerUuid,
                 );
 
-            const isThreshold =
-                thresholds !== undefined && thresholds.length > 0;
-            const footerPlan = buildNotificationFooterPlan({
-                channel: 'msteams',
-                includeLinks,
+            const footer = `This is a ${schedulerFooter} ${getHumanReadableCronExpression(
                 cron,
-                timezone,
-                defaultTimezone: defaultSchedulerTimezone,
-                url,
-                schedulerUuid,
-                isThreshold,
-            });
-
-            const commonBlocks = buildNotificationCommonBlocks({
-                schedulerName: name,
-                details,
+                timezone || defaultSchedulerTimezone,
+            )} from Lightdash.`;
+            const getBlocksArgs = {
+                title: name,
+                name: details.name,
+                description: details.description,
                 message: scheduler.message,
                 ctaUrl: url,
-                footerMarkdown: footerPlan.footerPlain,
-                includeLinks,
-            });
+                footer,
+            };
 
-            if (isThreshold) {
+            if (thresholds !== undefined && thresholds.length > 0) {
                 // We assume the threshold is possitive , so we don't need to get results here
                 if (savedChartUuid) {
                     if (imageUrl)
-                        await this.msTeamsClient.postImageWithWebhook(
-                            buildWebhookImagePayload({
-                                webhookUrl: webhook,
-                                commonBlocks,
-                                imageUrl,
-                                thresholds,
-                            }),
-                        );
+                        await this.msTeamsClient.postImageWithWebhook({
+                            webhookUrl: webhook,
+                            ...getBlocksArgs,
+                            image: imageUrl,
+                            thresholds,
+                        });
                 } else {
                     throw new Error('No chart found');
                 }
             } else if (format === SchedulerFormat.IMAGE) {
                 if (imageUrl)
-                    await this.msTeamsClient.postImageWithWebhook(
-                        buildWebhookImagePayload({
-                            webhookUrl: webhook,
-                            commonBlocks,
-                            imageUrl,
-                            pdfUrl: pdfFile?.source,
-                        }),
-                    );
+                    await this.msTeamsClient.postImageWithWebhook({
+                        webhookUrl: webhook,
+                        ...getBlocksArgs,
+                        image: imageUrl,
+                        pdfUrl: pdfFile?.source,
+                    });
             } else if (format === SchedulerFormat.PDF) {
                 throw new ParameterError(
                     'PDF-only format is not supported for MS Teams webhooks',
@@ -1598,25 +1596,21 @@ export default class SchedulerTask {
                     if (csvUrl === undefined) {
                         throw new UnexpectedServerError('Missing CSV URL');
                     }
-                    await this.msTeamsClient.postCsvWithWebhook(
-                        buildWebhookCsvPayload({
-                            webhookUrl: webhook,
-                            commonBlocks,
-                            csvUrl,
-                        }),
-                    );
+                    await this.msTeamsClient.postCsvWithWebhook({
+                        webhookUrl: webhook,
+                        ...getBlocksArgs,
+                        csvUrl,
+                    });
                 } else if (dashboardUuid) {
                     if (csvUrls === undefined) {
                         throw new UnexpectedServerError('Missing CSV URLS');
                     }
-                    await this.msTeamsClient.postCsvsWithWebhook(
-                        buildWebhookCsvsPayload({
-                            webhookUrl: webhook,
-                            commonBlocks,
-                            csvUrls,
-                            failures,
-                        }),
-                    );
+                    await this.msTeamsClient.postCsvsWithWebhook({
+                        webhookUrl: webhook,
+                        ...getBlocksArgs,
+                        csvUrls,
+                        failures,
+                    });
                 } else {
                     throw new UnexpectedServerError('Not implemented');
                 }
@@ -1649,11 +1643,11 @@ export default class SchedulerTask {
                 target: webhook,
                 targetType: 'msteams',
                 status: SchedulerJobStatus.COMPLETED,
-                details: buildSchedulerLogDetails({
+                details: {
                     projectUuid: notification.projectUuid,
                     organizationUuid: notification.organizationUuid,
-                    userUuid: notification.userUuid,
-                }),
+                    createdByUserUuid: notification.userUuid,
+                },
             });
         } catch (e) {
             this.analytics.track({
@@ -1683,13 +1677,12 @@ export default class SchedulerTask {
                 scheduledTime,
                 targetType: 'msteams',
                 status: SchedulerJobStatus.ERROR,
-                details: buildSchedulerErrorLogDetails({
-                    error: e,
+                details: {
+                    error: getErrorMessage(e),
                     projectUuid: notification.projectUuid,
                     organizationUuid: notification.organizationUuid,
-                    userUuid: notification.userUuid,
-                    formatError: (err) => getErrorMessage(err),
-                }),
+                    createdByUserUuid: notification.userUuid,
+                },
             });
 
             throw e; // Cascade error to it can be retried by graphile
@@ -2476,18 +2469,16 @@ export default class SchedulerTask {
                 includeLinks,
             } = scheduler;
 
-            const deliveryPlan = buildDeliveryPlan(scheduler);
-
             await this.schedulerService.logSchedulerJob({
                 task: SCHEDULER_TASKS.SEND_EMAIL_NOTIFICATION,
                 schedulerUuid,
                 jobId,
                 jobGroup: notification.jobGroup,
-                details: buildSchedulerLogDetails({
+                details: {
                     projectUuid: notification.projectUuid,
                     organizationUuid: notification.organizationUuid,
-                    userUuid: notification.userUuid,
-                }),
+                    createdByUserUuid: notification.userUuid,
+                },
                 scheduledTime,
                 target: recipient,
                 targetType: 'email',
@@ -2542,12 +2533,18 @@ export default class SchedulerTask {
                 }
             }
 
+            const schedulerUrl = `${url}?${setUuidParam(
+                'scheduler_uuid',
+                schedulerUuid,
+            )}`;
+
             const defaultSchedulerTimezone =
                 await this.schedulerService.getSchedulerDefaultTimezone(
                     schedulerUuid,
                 );
 
             if (thresholds !== undefined && thresholds.length > 0) {
+                // We assume the threshold is possitive , so we don't need to get results here
                 if (imageUrl === undefined) {
                     throw new Error('Missing image URL');
                 }
@@ -2556,35 +2553,38 @@ export default class SchedulerTask {
                         'Message not supported on threshold alerts',
                     );
                 }
-                const payload = buildEmailThresholdImagePayload({
-                    recipient,
-                    schedulerName: name,
-                    details,
-                    thresholds,
-                    url,
-                    imageUrl,
-                    includeLinks,
-                    deliveryPlan,
-                    expirationSeconds: emailExpiration,
-                    pdfFile,
-                    imageBuffer,
-                });
+                // Reuse message from imageNotification for threshold information
+                const thresholdMessageList = thresholds.map(
+                    (threshold) =>
+                        `- **${friendlyName(
+                            threshold.fieldId,
+                        )}** ${operatorActionValue(
+                            threshold.operator,
+                            threshold.value,
+                            '**',
+                        )}`,
+                );
+                const thresholdMessage = `Your results for the chart **${
+                    details.name
+                }** triggered the following alerts:\n${thresholdMessageList.join(
+                    '\n',
+                )}`;
                 await this.emailClient.sendImageNotificationEmail(
-                    payload.recipient,
-                    payload.subject,
-                    payload.title,
-                    payload.description,
-                    payload.message,
-                    payload.date,
-                    payload.frequency,
-                    payload.imageUrl,
-                    payload.url,
-                    payload.schedulerUrl,
-                    payload.includeLinks,
-                    payload.pdfFile,
-                    payload.expirationDays,
-                    payload.deliveryType,
-                    payload.imageBuffer,
+                    recipient,
+                    `Lightdash Data Alert`,
+                    name,
+                    details.description || '',
+                    thresholdMessage,
+                    new Date().toLocaleDateString('en-GB'),
+                    `For security reasons, delivered files expire after ${Math.ceil(emailExpiration / 86400)} days`,
+                    imageUrl,
+                    url,
+                    schedulerUrl,
+                    includeLinks,
+                    pdfFile?.source,
+                    undefined, // expiration days
+                    'This is a data alert sent by Lightdash',
+                    imageBuffer,
                 );
             } else if (
                 format === SchedulerFormat.IMAGE ||
@@ -2599,118 +2599,75 @@ export default class SchedulerTask {
                 if (format === SchedulerFormat.PDF && !pdfFile) {
                     throw new Error('Missing PDF file');
                 }
-                const payload = buildEmailImageNotificationPayload({
-                    recipient,
-                    schedulerName: name,
-                    details,
-                    message: scheduler.message,
-                    format,
-                    url,
-                    imageUrl,
-                    pdfFile,
-                    includeLinks,
-                    deliveryPlan,
-                    cron: scheduler.cron,
-                    timezone: scheduler.timezone,
-                    defaultTimezone: defaultSchedulerTimezone,
-                    expirationSeconds: emailExpiration,
-                    imageBuffer:
-                        format === SchedulerFormat.IMAGE
-                            ? imageBuffer
-                            : undefined,
-                });
                 await this.emailClient.sendImageNotificationEmail(
-                    payload.recipient,
-                    payload.subject,
-                    payload.title,
-                    payload.description,
-                    payload.message,
-                    payload.date,
-                    payload.frequency,
-                    payload.imageUrl,
-                    payload.url,
-                    payload.schedulerUrl,
-                    payload.includeLinks,
-                    payload.pdfFile,
-                    payload.expirationDays,
-                    payload.deliveryType,
-                    payload.imageBuffer,
+                    recipient,
+                    name,
+                    details.name,
+                    details.description || '',
+                    scheduler.message,
+                    new Date().toLocaleDateString('en-GB'),
+                    getHumanReadableCronExpression(
+                        scheduler.cron,
+                        scheduler.timezone || defaultSchedulerTimezone,
+                    ),
+                    imageUrl,
+                    url,
+                    schedulerUrl,
+                    includeLinks,
+                    pdfFile?.source,
+                    Math.ceil(emailExpiration / 86400),
+                    undefined, // deliveryType
+                    format === SchedulerFormat.IMAGE ? imageBuffer : undefined,
                 );
             } else if (savedChartUuid) {
                 if (csvUrl === undefined) {
                     throw new Error('Missing CSV URL');
                 }
                 const csvOptions = SchedulerTask.getCsvOptions(scheduler);
-                const payload = buildEmailCsvPayload({
-                    recipient,
-                    schedulerName: name,
-                    details,
-                    message: scheduler.message,
-                    url,
-                    csvUrl,
-                    includeLinks,
-                    deliveryPlan,
-                    cron: scheduler.cron,
-                    timezone: scheduler.timezone,
-                    defaultTimezone: defaultSchedulerTimezone,
-                    expirationSeconds: emailExpiration,
-                    asAttachment: csvOptions?.asAttachment,
-                    format,
-                });
                 await this.emailClient.sendChartCsvNotificationEmail(
-                    payload.recipient,
-                    payload.subject,
-                    payload.title,
-                    payload.description,
-                    payload.message,
-                    payload.date,
-                    payload.frequency,
-                    payload.attachment,
-                    payload.url,
-                    payload.schedulerUrl,
-                    payload.includeLinks,
-                    payload.expirationDays,
-                    payload.asAttachment,
-                    payload.format,
+                    recipient,
+                    name,
+                    details.name,
+                    details.description || '',
+                    scheduler.message,
+                    new Date().toLocaleDateString('en-GB'),
+                    getHumanReadableCronExpression(
+                        scheduler.cron,
+                        scheduler.timezone || defaultSchedulerTimezone,
+                    ),
+                    csvUrl,
+                    url,
+                    schedulerUrl,
+                    includeLinks,
+                    Math.ceil(emailExpiration / 86400),
+                    csvOptions?.asAttachment,
+                    format,
                 );
             } else if (dashboardUuid) {
                 if (csvUrls === undefined) {
                     throw new Error('Missing CSV URLS');
                 }
                 const csvOptions = SchedulerTask.getCsvOptions(scheduler);
-                const payload = buildEmailDashboardCsvPayload({
+
+                await this.emailClient.sendDashboardCsvNotificationEmail(
                     recipient,
-                    schedulerName: name,
-                    details,
-                    message: scheduler.message,
-                    url,
+                    name,
+                    details.name,
+                    details.description || '',
+                    scheduler.message,
+                    new Date().toLocaleDateString('en-GB'),
+                    getHumanReadableCronExpression(
+                        scheduler.cron,
+                        scheduler.timezone || defaultSchedulerTimezone,
+                    ),
                     csvUrls,
+                    url,
+                    schedulerUrl,
                     includeLinks,
-                    deliveryPlan,
-                    cron: scheduler.cron,
-                    timezone: scheduler.timezone,
-                    defaultTimezone: defaultSchedulerTimezone,
-                    expirationSeconds: emailExpiration,
-                    asAttachment: csvOptions?.asAttachment,
+                    Math.ceil(emailExpiration / 86400),
+                    csvOptions?.asAttachment,
                     format,
                     failures,
-                });
-                await this.emailClient.sendDashboardCsvNotificationEmail(
-                    payload.recipient,
-                    payload.subject,
-                    payload.title,
-                    payload.description,
-                    payload.message,
-                    payload.date,
-                    payload.frequency,
-                    payload.attachments,
-                    payload.url,
-                    payload.schedulerUrl,
-                    payload.includeLinks,
-                    payload.expirationDays,
-                    payload.asAttachment,
-                    payload.format,
-                    payload.failures,
                 );
             } else {
                 throw new Error('Not implemented');
@@ -2776,13 +2733,12 @@ export default class SchedulerTask {
                 scheduledTime,
                 targetType: 'email',
                 status: SchedulerJobStatus.ERROR,
-                details: buildSchedulerErrorLogDetails({
-                    error: e,
+                details: {
+                    error: getErrorMessage(e),
                     projectUuid: notification.projectUuid,
                     organizationUuid: notification.organizationUuid,
-                    userUuid: notification.userUuid,
-                    formatError: (err) => getErrorMessage(err),
-                }),
+                    createdByUserUuid: notification.userUuid,
+                },
                 target: recipient,
             });
 
@@ -3570,11 +3526,12 @@ export default class SchedulerTask {
                 jobGroup: jobId,
                 scheduledTime,
                 status: SchedulerJobStatus.ERROR,
-                details: buildSchedulerDisabledLogDetails({
+                details: {
+                    error: `Scheduler is disabled, skipping scheduled delivery.`,
                     projectUuid: schedulerPayload.projectUuid,
                     organizationUuid: schedulerPayload.organizationUuid,
-                    userUuid: schedulerPayload.userUuid,
-                }),
+                    createdByUserUuid: schedulerPayload.userUuid,
+                },
             });
             return;
         }
@@ -3588,8 +3545,6 @@ export default class SchedulerTask {
             targets,
         } = scheduler;
 
-        const deliveryPlan = buildDeliveryPlan(scheduler);
-
         const sessionUser =
             await this.userService.getSessionByUserUuid(userUuid);
         const account = Account.fromSession(sessionUser);
@@ -3597,7 +3552,7 @@ export default class SchedulerTask {
         // If the scheduler is not a gsheets and has no targets, we skip the delivery
         if (
             scheduler.format !== SchedulerFormat.GSHEETS &&
-            !hasAnyTarget(deliveryPlan)
+            targets.length === 0
         ) {
             Logger.warn(
                 `Scheduler ${schedulerUuid} has no targets, disabling scheduler and skipping scheduled delivery. Formats: ${scheduler.format}`,
@@ -3619,11 +3574,16 @@ export default class SchedulerTask {
                 jobGroup: jobId,
                 scheduledTime,
                 status: SchedulerJobStatus.COMPLETED,
-                details: buildNoTargetsLogDetails({
+                details: {
+                    partialFailures: [
+                        {
+                            type: PartialFailureType.MISSING_TARGETS,
+                        },
+                    ],
                     projectUuid: schedulerPayload.projectUuid,
                     organizationUuid: schedulerPayload.organizationUuid,
-                    userUuid: schedulerPayload.userUuid,
-                }),
+                    createdByUserUuid: schedulerPayload.userUuid,
+                },
             });
             return;
         }
@@ -3649,11 +3609,11 @@ export default class SchedulerTask {
             jobGroup: jobId,
             scheduledTime,
             status: SchedulerJobStatus.STARTED,
-            details: buildSchedulerLogDetails({
+            details: {
                 projectUuid: schedulerPayload.projectUuid,
                 organizationUuid: schedulerPayload.organizationUuid,
-                userUuid: schedulerPayload.userUuid,
-            }),
+                createdByUserUuid: schedulerPayload.userUuid,
+            },
         });
 
         const traceProperties = {
@@ -3747,20 +3707,19 @@ export default class SchedulerTask {
                             jobGroup: jobId,
                             scheduledTime,
                             status: SchedulerJobStatus.COMPLETED,
-                            details: buildScheduledDeliveryThresholdNotMetLogDetails(
-                                {
-                                    projectUuid: schedulerPayload.projectUuid,
-                                    organizationUuid:
-                                        schedulerPayload.organizationUuid,
-                                    userUuid: schedulerPayload.userUuid,
-                                    thresholdFieldId: evaluation.fieldId,
-                                    thresholdOperator: evaluation.operator,
-                                    thresholdValue: evaluation.thresholdValue,
-                                    evaluatedParsedValue:
-                                        evaluation.evaluatedParsedValue,
-                                    rowCount: evaluation.rowCount,
-                                },
-                            ),
+                            details: {
+                                projectUuid: schedulerPayload.projectUuid,
+                                organizationUuid:
+                                    schedulerPayload.organizationUuid,
+                                createdByUserUuid: schedulerPayload.userUuid,
+                                thresholdStatus: ThresholdStatus.NOT_MET,
+                                thresholdFieldId: evaluation.fieldId,
+                                thresholdOperator: evaluation.operator,
+                                thresholdValue: evaluation.thresholdValue,
+                                evaluatedParsedValue:
+                                    evaluation.evaluatedParsedValue,
+                                rowCount: evaluation.rowCount,
+                            },
                         });
                         this.analytics.track({
                             event: 'scheduler_job.completed',
@@ -3792,40 +3751,87 @@ export default class SchedulerTask {
                       email?: NotificationPayloadBase['page'];
                       slack?: NotificationPayloadBase['page'];
                       msteams?: NotificationPayloadBase['page'];
-                      googlechat?: NotificationPayloadBase['page'];
                   }
                 | undefined;
 
-            const renderPlan = buildScheduledDeliveryRenderPlan({
-                format: scheduler.format,
-                deliveryPlan,
-                expiration: this.lightdashConfig.persistentDownloadUrls,
-            });
+            if (scheduler.format === SchedulerFormat.GSHEETS) {
+                page = undefined;
+            } else {
+                const {
+                    expirationSeconds,
+                    expirationSecondsEmail,
+                    expirationSecondsSlack,
+                    expirationSecondsMsTeams,
+                } = this.lightdashConfig.persistentDownloadUrls;
 
-            if (renderPlan.kind === 'render') {
-                perChannelPages = await renderPlan.groups.reduce(
-                    async (accPromise, { expiration, channels }) => {
+                const emailExpiration =
+                    expirationSecondsEmail ?? expirationSeconds;
+                const slackExpiration =
+                    expirationSecondsSlack ?? expirationSeconds;
+                const msTeamsExpiration =
+                    expirationSecondsMsTeams ?? expirationSeconds;
+
+                const hasEmail = targets.some(
+                    (t) =>
+                        !isCreateSchedulerSlackTarget(t) &&
+                        !isCreateSchedulerMsTeamsTarget(t) &&
+                        !isCreateSchedulerGoogleChatTarget(t),
+                );
+                const hasSlack = targets.some(isCreateSchedulerSlackTarget);
+                const hasMsTeams = targets.some(isCreateSchedulerMsTeamsTarget);
+                const hasGoogleChat = targets.some(
+                    isCreateSchedulerGoogleChatTarget,
+                );
+
+                const expirationToChannels = new Map<
+                    number,
+                    Set<'email' | 'slack' | 'msteams' | 'googlechat'>
+                >();
+                const addToMap = (
+                    expiration: number,
+                    channel: 'email' | 'slack' | 'msteams' | 'googlechat',
+                ) => {
+                    const existing = expirationToChannels.get(expiration);
+                    if (existing) {
+                        existing.add(channel);
+                    } else {
+                        expirationToChannels.set(
+                            expiration,
+                            new Set([channel]),
+                        );
+                    }
+                };
+                if (hasEmail) addToMap(emailExpiration, 'email');
+                if (hasSlack) addToMap(slackExpiration, 'slack');
+                if (hasMsTeams) addToMap(msTeamsExpiration, 'msteams');
+                if (hasGoogleChat) addToMap(expirationSeconds, 'googlechat');
+
+                const pageByChannel = await Array.from(
+                    expirationToChannels.entries(),
+                ).reduce(
+                    async (accPromise, [expiration, channels]) => {
                         const acc = await accPromise;
-                        const channelPage =
-                            await this.getNotificationPageData(
-                                scheduler,
-                                jobId,
-                                expiration,
-                            );
+                        const channelPage = await this.getNotificationPageData(
+                            scheduler,
+                            jobId,
+                            expiration,
+                        );
                         for (const channel of channels) {
                             acc[channel] = channelPage;
                         }
                         return acc;
                     },
                     Promise.resolve(
-                        {} as Record<
-                            'email' | 'slack' | 'msteams' | 'googlechat',
-                            NotificationPayloadBase['page']
-                        >,
+                        {} as Record<string, NotificationPayloadBase['page']>,
                     ),
                 );
 
-                page = pickScheduledDeliveryPage(perChannelPages);
+                perChannelPages = pageByChannel;
+                page =
+                    pageByChannel.email ??
+                    pageByChannel.slack ??
+                    pageByChannel.msteams ??
+                    pageByChannel.googlechat;
             }
 
             const scheduledJobs =
@@ -3852,11 +3858,11 @@ export default class SchedulerTask {
                         schedulerUuid,
                         jobId,
                         scheduledTime,
-                        buildScheduledTargetLogDetails({
+                        {
                             projectUuid: schedulerPayload.projectUuid,
                             organizationUuid: schedulerPayload.organizationUuid,
-                            userUuid: schedulerPayload.userUuid,
-                        }),
+                            createdByUserUuid: schedulerPayload.userUuid,
+                        },
                     );
                 }),
             );
@@ -3871,16 +3877,13 @@ export default class SchedulerTask {
                 jobGroup: jobId,
                 scheduledTime,
                 status: SchedulerJobStatus.COMPLETED,
-                details: buildScheduledDeliveryCompletedLogDetails({
+                details: {
                     projectUuid: schedulerPayload.projectUuid,
                     organizationUuid: schedulerPayload.organizationUuid,
-                    userUuid: schedulerPayload.userUuid,
-                    partialFailures: partialFailures as
-                        | {
-                            type: PartialFailureType;
-                        }[]
-                        | undefined,
-                }),
+                    createdByUserUuid: schedulerPayload.userUuid,
+                    ...(partialFailures &&
+                        partialFailures.length > 0 && { partialFailures }),
+                },
             });
 
             this.analytics.track({
@@ -3921,15 +3924,15 @@ export default class SchedulerTask {
                 jobGroup: jobId,
                 scheduledTime,
                 status: SchedulerJobStatus.ERROR,
-                details: buildScheduledDeliveryErrorLogDetails({
+                details: {
+                    error: translatedSlackError?.error ?? getErrorMessage(e),
+                    ...(translatedSlackError && {
+                        slackErrorCode: translatedSlackError.slackErrorCode,
+                    }),
                     projectUuid: schedulerPayload.projectUuid,
                     organizationUuid: schedulerPayload.organizationUuid,
-                    userUuid: schedulerPayload.userUuid,
-                    error: e,
-                    formatError: (err) =>
-                        translatedSlackError?.error ?? getErrorMessage(err),
-                    slackErrorCode: translatedSlackError?.slackErrorCode,
-                }),
+                    createdByUserUuid: schedulerPayload.userUuid,
+                },
             });
 
             // Send failure notification email to scheduler creator
@@ -3938,15 +3941,23 @@ export default class SchedulerTask {
                     scheduler.createdBy,
                 );
                 if (user.email) {
-                    const schedulerUrl = buildSchedulerDeliveryFailureUrl(
-                        deliveryPlan,
-                        {
-                            siteUrl: this.lightdashConfig.siteUrl,
-                            projectUuid: schedulerPayload.projectUuid,
-                            savedChartUuid: scheduler.savedChartUuid,
-                            dashboardUuid: scheduler.dashboardUuid,
-                        },
+                    const schedulerUrlParam = setUuidParam(
+                        'scheduler_uuid',
+                        schedulerUuid,
                     );
+                    const schedulerUrl =
+                        scheduler.savedChartUuid || scheduler.dashboardUuid
+                            ? `${this.lightdashConfig.siteUrl}/projects/${
+                                  schedulerPayload.projectUuid
+                              }/${
+                                  scheduler.savedChartUuid
+                                      ? 'saved'
+                                      : 'dashboards'
+                              }/${
+                                  scheduler.savedChartUuid ||
+                                  scheduler.dashboardUuid
+                              }/view?${schedulerUrlParam}`
+                            : this.lightdashConfig.siteUrl;
 
                     await this.emailClient.sendScheduledDeliveryFailureEmail(
                         user.email,
@@ -4758,6 +4769,8 @@ export default class SchedulerTask {
         const { schedulerUuid, targets, scheduledTime, scheduler, page } =
             notification;
 
+        const results: DeliveryResult[] = [];
+
         setSchedulerJobLogContext({
             jobId,
             schedulerUuid,
@@ -4790,38 +4803,60 @@ export default class SchedulerTask {
             scheduledTime,
             targetType: 'slack',
             status: SchedulerJobStatus.STARTED,
-            details: buildBatchStartedLogDetails({
+            details: {
                 projectUuid: notification.projectUuid,
                 organizationUuid: notification.organizationUuid,
-                userUuid: notification.userUuid,
+                createdByUserUuid: notification.userUuid,
                 targetCount: targets.length,
-            }),
+            },
         });
 
+        // Process all targets in parallel, catching errors per-target
         const settledResults = await Promise.allSettled(
             targets.map(async (target) => {
-                const singleTargetPayload = buildSingleSlackTargetPayload(
-                    notification,
-                    target,
-                );
+                const singleTargetPayload: SlackNotificationPayload = {
+                    ...notification,
+                    schedulerSlackTargetUuid: target.schedulerSlackTargetUuid,
+                    channel: target.channel,
+                };
                 await this.sendSlackNotification(jobId, singleTargetPayload);
                 return target;
             }),
         );
 
-        const results = collectDeliveryResults({
-            targets,
-            settledResults,
-            getTarget: (target) => ({
-                targetValue: target.channel,
-                targetUuid: target.schedulerSlackTargetUuid,
-            }),
-            getErrorMessage,
+        // Collect results from settled promises
+        settledResults.forEach((result, index) => {
+            const target = targets[index];
+            if (result.status === 'fulfilled') {
+                results.push({
+                    target: target.channel,
+                    targetUuid: target.schedulerSlackTargetUuid,
+                    success: true,
+                });
+            } else {
+                results.push({
+                    target: target.channel,
+                    targetUuid: target.schedulerSlackTargetUuid,
+                    success: false,
+                    error: getErrorMessage(result.reason),
+                });
+            }
         });
 
-        const batchResult = buildBatchDeliveryResult('slack', results);
+        // Determine overall status
+        const succeeded = results.filter((r) => r.success).length;
+        const failed = results.filter((r) => !r.success).length;
 
-        if (batchResult.failed === 0) {
+        const batchResult: BatchDeliveryResult = {
+            type: 'slack',
+            total: targets.length,
+            succeeded,
+            failed,
+            results,
+        };
+
+        if (failed === 0) {
+            // All succeeded
             this.analytics.track({
                 event: 'scheduler_notification_job.completed',
                 anonymousId: LightdashAnalytics.anonymousId,
@@ -4834,8 +4869,8 @@ export default class SchedulerTask {
                     groupId: notification.jobGroup,
                     type: 'slack',
                     targetCount: targets.length,
-                    succeeded: batchResult.succeeded,
-                    failed: batchResult.failed,
+                    succeeded,
+                    failed,
                     sendNow: false,
                     isThresholdAlert: scheduler.thresholds !== undefined,
                 },
@@ -4848,19 +4883,29 @@ export default class SchedulerTask {
                 scheduledTime,
                 targetType: 'slack',
                 status: SchedulerJobStatus.COMPLETED,
-                details: buildBatchCompletedLogDetails({
+                details: {
                     projectUuid: notification.projectUuid,
                     organizationUuid: notification.organizationUuid,
-                    userUuid: notification.userUuid,
+                    createdByUserUuid: notification.userUuid,
                     batchResult,
-                }),
+                },
             });
-        } else if (batchResult.succeeded === 0) {
-            const { batchErrorMessage, slackErrorCodes } =
-                aggregateSlackBatchFailure({
-                    settledResults,
-                    translate: translateSlackError,
-                });
+        } else if (succeeded === 0) {
+            // All failed - total failure
+            const translatedByCode = new Map<string, string>();
+            for (const r of settledResults) {
+                if (r.status === 'rejected') {
+                    const t = translateSlackError(r.reason);
+                    if (t) translatedByCode.set(t.slackErrorCode, t.error);
+                }
+            }
+            const batchErrorMessage =
+                translatedByCode.size > 0
+                    ? `All Slack deliveries failed: ${[
+                          ...translatedByCode.values(),
+                      ].join(' ')}`
+                    : 'All Slack deliveries failed';
+            const slackErrorCodes = [...translatedByCode.keys()];
             this.analytics.track({
                 event: 'scheduler_notification_job.failed',
                 anonymousId: LightdashAnalytics.anonymousId,
@@ -4873,8 +4918,8 @@ export default class SchedulerTask {
                     groupId: notification.jobGroup,
                     type: 'slack',
                     targetCount: targets.length,
-                    succeeded: batchResult.succeeded,
-                    failed: batchResult.failed,
+                    succeeded,
+                    failed,
                     sendNow: false,
                     isThresholdAlert: scheduler.thresholds !== undefined,
                     error: batchErrorMessage,
@@ -4888,14 +4933,14 @@ export default class SchedulerTask {
                 scheduledTime,
                 targetType: 'slack',
                 status: SchedulerJobStatus.ERROR,
-                details: buildBatchTotalFailureLogDetails({
+                details: {
                     projectUuid: notification.projectUuid,
                     organizationUuid: notification.organizationUuid,
-                    userUuid: notification.userUuid,
-                    errorMessage: batchErrorMessage,
+                    createdByUserUuid: notification.userUuid,
+                    error: batchErrorMessage,
+                    ...(slackErrorCodes.length > 0 && { slackErrorCodes }),
                     batchResult,
-                    slackErrorCodes,
-                }),
+                },
             });
             await this.sendDeliveryFailureNotification(
                 scheduler,
@@ -4903,6 +4948,7 @@ export default class SchedulerTask {
                 notification.projectUuid,
             );
         } else {
+            // Partial failure - some succeeded, some failed
             this.analytics.track({
                 event: 'scheduler_notification_job.completed',
                 anonymousId: LightdashAnalytics.anonymousId,
@@ -4915,8 +4961,8 @@ export default class SchedulerTask {
                     groupId: notification.jobGroup,
                     type: 'slack',
                     targetCount: targets.length,
-                    succeeded: batchResult.succeeded,
-                    failed: batchResult.failed,
+                    succeeded,
+                    failed,
                     partialFailure: true,
                     sendNow: false,
                     isThresholdAlert: scheduler.thresholds !== undefined,
@@ -4930,12 +4976,13 @@ export default class SchedulerTask {
                 scheduledTime,
                 targetType: 'slack',
                 status: SchedulerJobStatus.COMPLETED,
-                details: buildBatchPartialFailureLogDetails({
+                details: {
                     projectUuid: notification.projectUuid,
                     organizationUuid: notification.organizationUuid,
-                    userUuid: notification.userUuid,
+                    createdByUserUuid: notification.userUuid,
+                    partialFailure: true,
                     batchResult,
-                }),
+                },
             });
             await this.sendDeliveryFailureNotification(
                 scheduler,
@@ -4953,6 +5000,8 @@ export default class SchedulerTask {
     ): Promise<BatchDeliveryResult> {
         const { schedulerUuid, targets, scheduledTime, scheduler, page } =
             notification;
+
+        const results: DeliveryResult[] = [];
 
         setSchedulerJobLogContext({
             jobId,
@@ -4986,38 +5035,60 @@ export default class SchedulerTask {
             scheduledTime,
             targetType: 'email',
             status: SchedulerJobStatus.STARTED,
-            details: buildBatchStartedLogDetails({
+            details: {
                 projectUuid: notification.projectUuid,
                 organizationUuid: notification.organizationUuid,
-                userUuid: notification.userUuid,
+                createdByUserUuid: notification.userUuid,
                 targetCount: targets.length,
-            }),
+            },
         });
 
+        // Process all targets in parallel, catching errors per-target
         const settledResults = await Promise.allSettled(
             targets.map(async (target) => {
-                const singleTargetPayload = buildSingleEmailTargetPayload(
-                    notification,
-                    target,
-                );
+                const singleTargetPayload: EmailNotificationPayload = {
+                    ...notification,
+                    schedulerEmailTargetUuid: target.schedulerEmailTargetUuid,
+                    recipient: target.recipient,
+                };
                 await this.sendEmailNotification(jobId, singleTargetPayload);
                 return target;
             }),
         );
 
-        const results = collectDeliveryResults({
-            targets,
-            settledResults,
-            getTarget: (target) => ({
-                targetValue: target.recipient,
-                targetUuid: target.schedulerEmailTargetUuid,
-            }),
-            getErrorMessage,
+        // Collect results from settled promises
+        settledResults.forEach((result, index) => {
+            const target = targets[index];
+            if (result.status === 'fulfilled') {
+                results.push({
+                    target: target.recipient,
+                    targetUuid: target.schedulerEmailTargetUuid,
+                    success: true,
+                });
+            } else {
+                results.push({
+                    target: target.recipient,
+                    targetUuid: target.schedulerEmailTargetUuid,
+                    success: false,
+                    error: getErrorMessage(result.reason),
+                });
+            }
         });
 
-        const batchResult = buildBatchDeliveryResult('email', results);
+        // Determine overall status
+        const succeeded = results.filter((r) => r.success).length;
+        const failed = results.filter((r) => !r.success).length;
 
-        if (batchResult.failed === 0) {
+        const batchResult: BatchDeliveryResult = {
+            type: 'email',
+            total: targets.length,
+            succeeded,
+            failed,
+            results,
+        };
+
+        if (failed === 0) {
+            // All succeeded
             this.analytics.track({
                 event: 'scheduler_notification_job.completed',
                 anonymousId: LightdashAnalytics.anonymousId,
@@ -5030,8 +5101,8 @@ export default class SchedulerTask {
                     groupId: notification.jobGroup,
                     type: 'email',
                     targetCount: targets.length,
-                    succeeded: batchResult.succeeded,
-                    failed: batchResult.failed,
+                    succeeded,
+                    failed,
                     sendNow: false,
                     isThresholdAlert: scheduler.thresholds !== undefined,
                 },
@@ -5044,18 +5115,15 @@ export default class SchedulerTask {
                 scheduledTime,
                 targetType: 'email',
                 status: SchedulerJobStatus.COMPLETED,
-                details: buildBatchCompletedLogDetails({
+                details: {
                     projectUuid: notification.projectUuid,
                     organizationUuid: notification.organizationUuid,
-                    userUuid: notification.userUuid,
+                    createdByUserUuid: notification.userUuid,
                     batchResult,
-                }),
+                },
             });
-        } else if (batchResult.succeeded === 0) {
-            const errorMessage = buildGenericBatchFailureMessage(
-                'email',
-                results,
-            );
+        } else if (succeeded === 0) {
+            // All failed - total failure
             this.analytics.track({
                 event: 'scheduler_notification_job.failed',
                 anonymousId: LightdashAnalytics.anonymousId,
@@ -5068,11 +5136,11 @@ export default class SchedulerTask {
                     groupId: notification.jobGroup,
                     type: 'email',
                     targetCount: targets.length,
-                    succeeded: batchResult.succeeded,
-                    failed: batchResult.failed,
+                    succeeded,
+                    failed,
                     sendNow: false,
                     isThresholdAlert: scheduler.thresholds !== undefined,
-                    error: errorMessage,
+                    error: 'All email deliveries failed',
                 },
             });
             await this.schedulerService.logSchedulerJob({
@@ -5083,21 +5151,26 @@ export default class SchedulerTask {
                 scheduledTime,
                 targetType: 'email',
                 status: SchedulerJobStatus.ERROR,
-                details: buildBatchTotalFailureLogDetails({
+                details: {
                     projectUuid: notification.projectUuid,
                     organizationUuid: notification.organizationUuid,
-                    userUuid: notification.userUuid,
-                    errorMessage,
+                    createdByUserUuid: notification.userUuid,
+                    error: 'All email deliveries failed',
                     batchResult,
-                }),
+                },
             });
             await this.sendDeliveryFailureNotification(
                 scheduler,
                 batchResult,
                 notification.projectUuid,
             );
-            throw new Error(errorMessage);
+            throw new Error(
+                `All email deliveries failed: ${results
+                    .map((r) => r.error)
+                    .join(', ')}`,
+            );
         } else {
+            // Partial failure - some succeeded, some failed
             this.analytics.track({
                 event: 'scheduler_notification_job.completed',
                 anonymousId: LightdashAnalytics.anonymousId,
@@ -5110,8 +5183,8 @@ export default class SchedulerTask {
                     groupId: notification.jobGroup,
                     type: 'email',
                     targetCount: targets.length,
-                    succeeded: batchResult.succeeded,
-                    failed: batchResult.failed,
+                    succeeded,
+                    failed,
                     partialFailure: true,
                     sendNow: false,
                     isThresholdAlert: scheduler.thresholds !== undefined,
@@ -5125,12 +5198,13 @@ export default class SchedulerTask {
                 scheduledTime,
                 targetType: 'email',
                 status: SchedulerJobStatus.COMPLETED,
-                details: buildBatchPartialFailureLogDetails({
+                details: {
                     projectUuid: notification.projectUuid,
                     organizationUuid: notification.organizationUuid,
-                    userUuid: notification.userUuid,
+                    createdByUserUuid: notification.userUuid,
+                    partialFailure: true,
                     batchResult,
-                }),
+                },
             });
             await this.sendDeliveryFailureNotification(
                 scheduler,
@@ -5148,6 +5222,8 @@ export default class SchedulerTask {
     ): Promise<BatchDeliveryResult> {
         const { schedulerUuid, targets, scheduledTime, scheduler, page } =
             notification;
+
+        const results: DeliveryResult[] = [];
 
         setSchedulerJobLogContext({
             jobId,
@@ -5181,38 +5257,61 @@ export default class SchedulerTask {
             scheduledTime,
             targetType: 'msteams',
             status: SchedulerJobStatus.STARTED,
-            details: buildBatchStartedLogDetails({
+            details: {
                 projectUuid: notification.projectUuid,
                 organizationUuid: notification.organizationUuid,
-                userUuid: notification.userUuid,
+                createdByUserUuid: notification.userUuid,
                 targetCount: targets.length,
-            }),
+            },
         });
 
+        // Process all targets in parallel, catching errors per-target
         const settledResults = await Promise.allSettled(
             targets.map(async (target) => {
-                const singleTargetPayload = buildSingleMsTeamsTargetPayload(
-                    notification,
-                    target,
-                );
+                const singleTargetPayload: MsTeamsNotificationPayload = {
+                    ...notification,
+                    schedulerMsTeamsTargetUuid:
+                        target.schedulerMsTeamsTargetUuid,
+                    webhook: target.webhook,
+                };
                 await this.sendMsTeamsNotification(jobId, singleTargetPayload);
                 return target;
             }),
         );
 
-        const results = collectDeliveryResults({
-            targets,
-            settledResults,
-            getTarget: (target) => ({
-                targetValue: target.webhook,
-                targetUuid: target.schedulerMsTeamsTargetUuid,
-            }),
-            getErrorMessage,
+        // Collect results from settled promises
+        settledResults.forEach((result, index) => {
+            const target = targets[index];
+            if (result.status === 'fulfilled') {
+                results.push({
+                    target: target.webhook,
+                    targetUuid: target.schedulerMsTeamsTargetUuid,
+                    success: true,
+                });
+            } else {
+                results.push({
+                    target: target.webhook,
+                    targetUuid: target.schedulerMsTeamsTargetUuid,
+                    success: false,
+                    error: getErrorMessage(result.reason),
+                });
+            }
         });
 
-        const batchResult = buildBatchDeliveryResult('msteams', results);
+        // Determine overall status
+        const succeeded = results.filter((r) => r.success).length;
+        const failed = results.filter((r) => !r.success).length;
 
-        if (batchResult.failed === 0) {
+        const batchResult: BatchDeliveryResult = {
+            type: 'msteams',
+            total: targets.length,
+            succeeded,
+            failed,
+            results,
+        };
+
+        if (failed === 0) {
+            // All succeeded
             this.analytics.track({
                 event: 'scheduler_notification_job.completed',
                 anonymousId: LightdashAnalytics.anonymousId,
@@ -5225,8 +5324,8 @@ export default class SchedulerTask {
                     groupId: notification.jobGroup,
                     type: 'msteams',
                     targetCount: targets.length,
-                    succeeded: batchResult.succeeded,
-                    failed: batchResult.failed,
+                    succeeded,
+                    failed,
                     sendNow: false,
                     isThresholdAlert: scheduler.thresholds !== undefined,
                 },
@@ -5239,15 +5338,15 @@ export default class SchedulerTask {
                 scheduledTime,
                 targetType: 'msteams',
                 status: SchedulerJobStatus.COMPLETED,
-                details: buildBatchCompletedLogDetails({
+                details: {
                     projectUuid: notification.projectUuid,
                     organizationUuid: notification.organizationUuid,
-                    userUuid: notification.userUuid,
+                    createdByUserUuid: notification.userUuid,
                     batchResult,
-                }),
+                },
             });
-        } else if (batchResult.succeeded === 0) {
-            const errorMessage = 'All MS Teams deliveries failed';
+        } else if (succeeded === 0) {
+            // All failed - total failure
             this.analytics.track({
                 event: 'scheduler_notification_job.failed',
                 anonymousId: LightdashAnalytics.anonymousId,
@@ -5260,11 +5359,11 @@ export default class SchedulerTask {
                     groupId: notification.jobGroup,
                     type: 'msteams',
                     targetCount: targets.length,
-                    succeeded: batchResult.succeeded,
-                    failed: batchResult.failed,
+                    succeeded,
+                    failed,
                     sendNow: false,
                     isThresholdAlert: scheduler.thresholds !== undefined,
-                    error: errorMessage,
+                    error: 'All MS Teams deliveries failed',
                 },
             });
             await this.schedulerService.logSchedulerJob({
@@ -5275,13 +5374,13 @@ export default class SchedulerTask {
                 scheduledTime,
                 targetType: 'msteams',
                 status: SchedulerJobStatus.ERROR,
-                details: buildBatchTotalFailureLogDetails({
+                details: {
                     projectUuid: notification.projectUuid,
                     organizationUuid: notification.organizationUuid,
-                    userUuid: notification.userUuid,
-                    errorMessage,
+                    createdByUserUuid: notification.userUuid,
+                    error: 'All MS Teams deliveries failed',
                     batchResult,
-                }),
+                },
             });
             await this.sendDeliveryFailureNotification(
                 scheduler,
@@ -5289,6 +5388,7 @@ export default class SchedulerTask {
                 notification.projectUuid,
             );
         } else {
+            // Partial failure - some succeeded, some failed
             this.analytics.track({
                 event: 'scheduler_notification_job.completed',
                 anonymousId: LightdashAnalytics.anonymousId,
@@ -5301,8 +5401,8 @@ export default class SchedulerTask {
                     groupId: notification.jobGroup,
                     type: 'msteams',
                     targetCount: targets.length,
-                    succeeded: batchResult.succeeded,
-                    failed: batchResult.failed,
+                    succeeded,
+                    failed,
                     partialFailure: true,
                     sendNow: false,
                     isThresholdAlert: scheduler.thresholds !== undefined,
@@ -5316,12 +5416,13 @@ export default class SchedulerTask {
                 scheduledTime,
                 targetType: 'msteams',
                 status: SchedulerJobStatus.COMPLETED,
-                details: buildBatchPartialFailureLogDetails({
+                details: {
                     projectUuid: notification.projectUuid,
                     organizationUuid: notification.organizationUuid,
-                    userUuid: notification.userUuid,
+                    createdByUserUuid: notification.userUuid,
+                    partialFailure: true,
                     batchResult,
-                }),
+                },
             });
             await this.sendDeliveryFailureNotification(
                 scheduler,
@@ -5379,8 +5480,6 @@ export default class SchedulerTask {
                 includeLinks,
             } = scheduler;
 
-            const deliveryPlan = buildDeliveryPlan(scheduler);
-
             await this.schedulerService.logSchedulerJob({
                 task: SCHEDULER_TASKS.SEND_GOOGLE_CHAT_NOTIFICATION,
                 schedulerUuid,
@@ -5390,11 +5489,11 @@ export default class SchedulerTask {
                 target: googleChatWebhook,
                 targetType: 'googlechat',
                 status: SchedulerJobStatus.STARTED,
-                details: buildSchedulerLogDetails({
+                details: {
                     projectUuid: notification.projectUuid,
                     organizationUuid: notification.organizationUuid,
-                    userUuid: notification.userUuid,
-                }),
+                    createdByUserUuid: notification.userUuid,
+                },
             });
 
             // Backwards compatibility for old scheduled deliveries
@@ -5419,58 +5518,53 @@ export default class SchedulerTask {
                 failures,
             } = notificationPageData;
 
+            const schedulerType =
+                thresholds !== undefined && thresholds.length > 0
+                    ? 'data alert'
+                    : 'scheduled delivery';
+            const schedulerFooter = includeLinks
+                ? `<a href="${url}">${schedulerType}</a>`
+                : schedulerType;
+
             const defaultSchedulerTimezone =
                 await this.schedulerService.getSchedulerDefaultTimezone(
                     schedulerUuid,
                 );
 
-            const isThreshold =
-                thresholds !== undefined && thresholds.length > 0;
-            const footerPlan = buildNotificationFooterPlan({
-                channel: 'googlechat',
-                includeLinks,
+            const footer = `This is a ${schedulerFooter} ${getHumanReadableCronExpression(
                 cron,
-                timezone,
-                defaultTimezone: defaultSchedulerTimezone,
-                url,
-                schedulerUuid,
-                isThreshold,
-            });
-
-            const commonBlocks = buildNotificationCommonBlocks({
-                schedulerName: name,
-                details,
+                timezone || defaultSchedulerTimezone,
+            )} from Lightdash.`;
+            const getBlocksArgs = {
+                title: name,
+                name: details.name,
+                description: details.description,
                 message: scheduler.message,
                 ctaUrl: url,
-                footerMarkdown: footerPlan.footerPlain,
-                includeLinks,
-            });
+                footer,
+            };
 
-            if (isThreshold) {
+            if (thresholds !== undefined && thresholds.length > 0) {
                 // We assume the threshold is possitive , so we don't need to get results here
                 if (savedChartUuid) {
                     if (imageUrl)
-                        await this.googleChatClient.postImageWithWebhook(
-                            buildWebhookImagePayload({
-                                webhookUrl: googleChatWebhook,
-                                commonBlocks,
-                                imageUrl,
-                                thresholds,
-                            }),
-                        );
+                        await this.googleChatClient.postImageWithWebhook({
+                            webhookUrl: googleChatWebhook,
+                            ...getBlocksArgs,
+                            image: imageUrl,
+                            thresholds,
+                        });
                 } else {
                     throw new Error('No chart found');
                 }
             } else if (format === SchedulerFormat.IMAGE) {
                 if (imageUrl)
-                    await this.googleChatClient.postImageWithWebhook(
-                        buildWebhookImagePayload({
-                            webhookUrl: googleChatWebhook,
-                            commonBlocks,
-                            imageUrl,
-                            pdfUrl: pdfFile?.source,
-                        }),
-                    );
+                    await this.googleChatClient.postImageWithWebhook({
+                        webhookUrl: googleChatWebhook,
+                        ...getBlocksArgs,
+                        image: imageUrl,
+                        pdfUrl: pdfFile?.source,
+                    });
             } else if (format === SchedulerFormat.PDF) {
                 throw new ParameterError(
                     'PDF-only format is not supported for Google Chat webhooks',
@@ -5480,25 +5574,21 @@ export default class SchedulerTask {
                     if (csvUrl === undefined) {
                         throw new UnexpectedServerError('Missing CSV URL');
                     }
-                    await this.googleChatClient.postCsvWithWebhook(
-                        buildWebhookCsvPayload({
-                            webhookUrl: googleChatWebhook,
-                            commonBlocks,
-                            csvUrl,
-                        }),
-                    );
+                    await this.googleChatClient.postCsvWithWebhook({
+                        webhookUrl: googleChatWebhook,
+                        ...getBlocksArgs,
+                        csvUrl,
+                    });
                 } else if (dashboardUuid) {
                     if (csvUrls === undefined) {
                         throw new UnexpectedServerError('Missing CSV URLS');
                     }
-                    await this.googleChatClient.postCsvsWithWebhook(
-                        buildWebhookCsvsPayload({
-                            webhookUrl: googleChatWebhook,
-                            commonBlocks,
-                            csvUrls,
-                            failures,
-                        }),
-                    );
+                    await this.googleChatClient.postCsvsWithWebhook({
+                        webhookUrl: googleChatWebhook,
+                        ...getBlocksArgs,
+                        csvUrls,
+                        failures,
+                    });
                 } else {
                     throw new UnexpectedServerError('Not implemented');
                 }
@@ -5531,11 +5621,11 @@ export default class SchedulerTask {
                 target: googleChatWebhook,
                 targetType: 'googlechat',
                 status: SchedulerJobStatus.COMPLETED,
-                details: buildSchedulerLogDetails({
+                details: {
                     projectUuid: notification.projectUuid,
                     organizationUuid: notification.organizationUuid,
-                    userUuid: notification.userUuid,
-                }),
+                    createdByUserUuid: notification.userUuid,
+                },
             });
         } catch (e) {
             this.analytics.track({
@@ -5565,13 +5655,12 @@ export default class SchedulerTask {
                 scheduledTime,
                 targetType: 'googlechat',
                 status: SchedulerJobStatus.ERROR,
-                details: buildSchedulerErrorLogDetails({
-                    error: e,
+                details: {
+                    error: getErrorMessage(e),
                     projectUuid: notification.projectUuid,
                     organizationUuid: notification.organizationUuid,
-                    userUuid: notification.userUuid,
-                    formatError: (err) => getErrorMessage(err),
-                }),
+                    createdByUserUuid: notification.userUuid,
+                },
             });
 
             throw e; // Cascade error to it can be retried by graphile
@@ -5584,6 +5673,8 @@ export default class SchedulerTask {
     ): Promise<BatchDeliveryResult> {
         const { schedulerUuid, targets, scheduledTime, scheduler, page } =
             notification;
+
+        const results: DeliveryResult[] = [];
 
         setSchedulerJobLogContext({
             jobId,
@@ -5617,18 +5708,23 @@ export default class SchedulerTask {
             scheduledTime,
             targetType: 'googlechat',
             status: SchedulerJobStatus.STARTED,
-            details: buildBatchStartedLogDetails({
+            details: {
                 projectUuid: notification.projectUuid,
                 organizationUuid: notification.organizationUuid,
-                userUuid: notification.userUuid,
+                createdByUserUuid: notification.userUuid,
                 targetCount: targets.length,
-            }),
+            },
         });
 
+        // Process all targets in parallel, catching errors per-target
         const settledResults = await Promise.allSettled(
             targets.map(async (target) => {
-                const singleTargetPayload =
-                    buildSingleGoogleChatTargetPayload(notification, target);
+                const singleTargetPayload: GoogleChatNotificationPayload = {
+                    ...notification,
+                    schedulerGoogleChatTargetUuid:
+                        target.schedulerGoogleChatTargetUuid,
+                    googleChatWebhook: target.googleChatWebhook,
+                };
                 await this.sendGoogleChatNotification(
                     jobId,
                     singleTargetPayload,
@@ -5637,19 +5733,39 @@ export default class SchedulerTask {
             }),
         );
 
-        const results = collectDeliveryResults({
-            targets,
-            settledResults,
-            getTarget: (target) => ({
-                targetValue: target.googleChatWebhook,
-                targetUuid: target.schedulerGoogleChatTargetUuid,
-            }),
-            getErrorMessage,
+        // Collect results from settled promises
+        settledResults.forEach((result, index) => {
+            const target = targets[index];
+            if (result.status === 'fulfilled') {
+                results.push({
+                    target: target.googleChatWebhook,
+                    targetUuid: target.schedulerGoogleChatTargetUuid,
+                    success: true,
+                });
+            } else {
+                results.push({
+                    target: target.googleChatWebhook,
+                    targetUuid: target.schedulerGoogleChatTargetUuid,
+                    success: false,
+                    error: getErrorMessage(result.reason),
+                });
+            }
         });
 
-        const batchResult = buildBatchDeliveryResult('googlechat', results);
+        // Determine overall status
+        const succeeded = results.filter((r) => r.success).length;
+        const failed = results.filter((r) => !r.success).length;
 
-        if (batchResult.failed === 0) {
+        const batchResult: BatchDeliveryResult = {
+            type: 'googlechat',
+            total: targets.length,
+            succeeded,
+            failed,
+            results,
+        };
+
+        if (failed === 0) {
+            // All succeeded
             this.analytics.track({
                 event: 'scheduler_notification_job.completed',
                 anonymousId: LightdashAnalytics.anonymousId,
@@ -5662,8 +5778,8 @@ export default class SchedulerTask {
                     groupId: notification.jobGroup,
                     type: 'googlechat',
                     targetCount: targets.length,
-                    succeeded: batchResult.succeeded,
-                    failed: batchResult.failed,
+                    succeeded,
+                    failed,
                     sendNow: false,
                     isThresholdAlert: scheduler.thresholds !== undefined,
                 },
@@ -5676,15 +5792,15 @@ export default class SchedulerTask {
                 scheduledTime,
                 targetType: 'googlechat',
                 status: SchedulerJobStatus.COMPLETED,
-                details: buildBatchCompletedLogDetails({
+                details: {
                     projectUuid: notification.projectUuid,
                     organizationUuid: notification.organizationUuid,
-                    userUuid: notification.userUuid,
+                    createdByUserUuid: notification.userUuid,
                     batchResult,
-                }),
+                },
             });
-        } else if (batchResult.succeeded === 0) {
-            const errorMessage = 'All Google Chat deliveries failed';
+        } else if (succeeded === 0) {
+            // All failed - total failure
             this.analytics.track({
                 event: 'scheduler_notification_job.failed',
                 anonymousId: LightdashAnalytics.anonymousId,
@@ -5697,11 +5813,11 @@ export default class SchedulerTask {
                     groupId: notification.jobGroup,
                     type: 'googlechat',
                     targetCount: targets.length,
-                    succeeded: batchResult.succeeded,
-                    failed: batchResult.failed,
+                    succeeded,
+                    failed,
                     sendNow: false,
                     isThresholdAlert: scheduler.thresholds !== undefined,
-                    error: errorMessage,
+                    error: 'All Google Chat deliveries failed',
                 },
             });
             await this.schedulerService.logSchedulerJob({
@@ -5712,13 +5828,13 @@ export default class SchedulerTask {
                 scheduledTime,
                 targetType: 'googlechat',
                 status: SchedulerJobStatus.ERROR,
-                details: buildBatchTotalFailureLogDetails({
+                details: {
                     projectUuid: notification.projectUuid,
                     organizationUuid: notification.organizationUuid,
-                    userUuid: notification.userUuid,
-                    errorMessage,
+                    createdByUserUuid: notification.userUuid,
+                    error: 'All Google Chat deliveries failed',
                     batchResult,
-                }),
+                },
             });
             await this.sendDeliveryFailureNotification(
                 scheduler,
@@ -5726,6 +5842,7 @@ export default class SchedulerTask {
                 notification.projectUuid,
             );
         } else {
+            // Partial failure - some succeeded, some failed
             this.analytics.track({
                 event: 'scheduler_notification_job.completed',
                 anonymousId: LightdashAnalytics.anonymousId,
@@ -5738,8 +5855,8 @@ export default class SchedulerTask {
                     groupId: notification.jobGroup,
                     type: 'googlechat',
                     targetCount: targets.length,
-                    succeeded: batchResult.succeeded,
-                    failed: batchResult.failed,
+                    succeeded,
+                    failed,
                     partialFailure: true,
                     sendNow: false,
                     isThresholdAlert: scheduler.thresholds !== undefined,
@@ -5753,12 +5870,13 @@ export default class SchedulerTask {
                 scheduledTime,
                 targetType: 'googlechat',
                 status: SchedulerJobStatus.COMPLETED,
-                details: buildBatchPartialFailureLogDetails({
+                details: {
                     projectUuid: notification.projectUuid,
                     organizationUuid: notification.organizationUuid,
-                    userUuid: notification.userUuid,
+                    createdByUserUuid: notification.userUuid,
+                    partialFailure: true,
                     batchResult,
-                }),
+                },
             });
             await this.sendDeliveryFailureNotification(
                 scheduler,
