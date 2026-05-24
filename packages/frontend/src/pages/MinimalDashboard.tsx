@@ -9,12 +9,13 @@ import {
     DashboardTileTypes,
     isDashboardScheduler,
     isTileInSelectedTabs,
+    SessionStorageKeys,
 } from '@lightdash/common';
 import { useSessionStorage } from '@mantine/hooks';
 import { IconLayoutDashboard } from '@tabler/icons-react';
 import { useCallback, useEffect, useMemo, useState, type FC } from 'react';
 import { Responsive, WidthProvider, type Layout } from 'react-grid-layout';
-import { useLocation, useParams } from 'react-router';
+import { useParams } from 'react-router';
 import ScreenshotProgressIndicator from '../components/common/ScreenshotProgressIndicator';
 import ScreenshotReadyIndicator from '../components/common/ScreenshotReadyIndicator';
 import SuboptimalState from '../components/common/SuboptimalState/SuboptimalState';
@@ -31,11 +32,8 @@ import {
 } from '../features/dashboardTabs/gridUtils';
 import { useScheduler } from '../features/scheduler/hooks/useScheduler';
 import { useDashboardQuery } from '../hooks/dashboard/useDashboard';
+import { useDateZoomGranularitySearch } from '../hooks/useExplorerRoute';
 import useSearchParams from '../hooks/useSearchParams';
-import {
-    DASHBOARD_STORAGE_KEYS,
-    parseDashboardUrlState,
-} from '../providers/Dashboard/dashboardStateAdapter';
 import DashboardProvider from '../providers/Dashboard/DashboardProvider';
 import useDashboardContext from '../providers/Dashboard/useDashboardContext';
 import useDashboardTileStatusContext from '../providers/Dashboard/useDashboardTileStatusContext';
@@ -225,20 +223,17 @@ const MinimalDashboard: FC = () => {
     const [sendNowSchedulerFilters] = useSessionStorage<
         DashboardFilterRule[] | undefined
     >({
-        key: DASHBOARD_STORAGE_KEYS.SEND_NOW_SCHEDULER_FILTERS,
+        key: SessionStorageKeys.SEND_NOW_SCHEDULER_FILTERS,
     });
 
     const [sendNowSchedulerParameters] = useSessionStorage<
         ParametersValuesMap | undefined
     >({
-        key: DASHBOARD_STORAGE_KEYS.SEND_NOW_SCHEDULER_PARAMETERS,
+        key: SessionStorageKeys.SEND_NOW_SCHEDULER_PARAMETERS,
     });
 
     const schedulerTabs = useSearchParams('selectedTabs');
-    const { search } = useLocation();
-    const urlState = useMemo(() => parseDashboardUrlState(search), [search]);
-    const dateZoom = urlState.dateZoom;
-    const urlParameters = urlState.parameters;
+    const dateZoom = useDateZoomGranularitySearch();
 
     const {
         data: dashboard,
@@ -277,21 +272,12 @@ const MinimalDashboard: FC = () => {
     }, [scheduler, schedulerUuid, sendNowSchedulerFilters]);
 
     const schedulerParameters = useMemo(() => {
-        const base = (() => {
-            if (schedulerUuid && scheduler && isDashboardScheduler(scheduler)) {
-                return scheduler.parameters;
-            }
-            return sendNowSchedulerParameters;
-        })();
+        if (schedulerUuid && scheduler && isDashboardScheduler(scheduler)) {
+            return scheduler.parameters;
+        }
 
-        if (!urlParameters) {
-            return base;
-        }
-        if (!base) {
-            return urlParameters;
-        }
-        return { ...urlParameters, ...base };
-    }, [scheduler, schedulerUuid, sendNowSchedulerParameters, urlParameters]);
+        return sendNowSchedulerParameters;
+    }, [scheduler, schedulerUuid, sendNowSchedulerParameters]);
 
     const schedulerTabsSelected = useMemo(() => {
         if (schedulerTabs) {

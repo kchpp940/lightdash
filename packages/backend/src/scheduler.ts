@@ -2,6 +2,7 @@ import { lightdashConfig } from './config/lightdashConfig';
 import { getEnterpriseAppArguments } from './ee';
 import knexConfig from './knexfile';
 import Logger from './logging/logger';
+import { runPreflight } from './preflight';
 import SchedulerApp from './SchedulerApp';
 
 // Winston (handleExceptions/handleRejections in winston.ts) owns structured logging
@@ -13,9 +14,17 @@ process.on('uncaughtException', () => {
 
 (async () => {
     if (process.env.CI !== 'true') {
+        const port = Number(process.env.PORT) || 8081;
+
+        await runPreflight({
+            lightdashConfig,
+            port,
+            processType: 'scheduler',
+        });
+
         const schedulerApp = new SchedulerApp({
             lightdashConfig,
-            port: process.env.PORT || 8081,
+            port,
             environment:
                 process.env.NODE_ENV === 'development'
                     ? 'development'

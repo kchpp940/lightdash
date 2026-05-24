@@ -8,9 +8,6 @@ import { lightdashApi } from '../../api';
 import { Limit } from '../../components/ExportResults/types';
 import { pollForResults } from '../../features/queryRunner/executeQuery';
 import useDashboardContext from '../../providers/Dashboard/useDashboardContext';
-import {
-    buildDateZoomQueryParam,
-} from '../../providers/Dashboard/dashboardStateAdapter';
 import { useServerFeatureFlag } from '../useServerOrClientFeatureFlag';
 import useDashboardFiltersForTile from './useDashboardFiltersForTile';
 
@@ -66,7 +63,9 @@ export const useEmbedDashboardChartDownload = (
                         tileUuid,
                         dashboardFilters: dashboardFilters || {},
                         dashboardSorts: dashboardSorts || [],
-                        dateZoom: buildDateZoomQueryParam(dateZoomGranularity),
+                        dateZoom: dateZoomGranularity
+                            ? { granularity: dateZoomGranularity }
+                            : undefined,
                         limit,
                         invalidateCache: false,
                         parameters,

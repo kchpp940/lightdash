@@ -4,6 +4,7 @@ import { lightdashConfig } from './config/lightdashConfig';
 import { getEnterpriseAppArguments } from './ee';
 import knexConfig from './knexfile';
 import Logger from './logging/logger';
+import { runPreflight } from './preflight';
 
 // trigger BE tests
 
@@ -16,9 +17,17 @@ process.on('uncaughtException', () => {
 
 (async () => {
     try {
+        const port = Number(process.env.PORT) || 8080;
+
+        await runPreflight({
+            lightdashConfig,
+            port,
+            processType: 'api',
+        });
+
         const app = new App({
             lightdashConfig,
-            port: process.env.PORT || 8080,
+            port,
             environment:
                 process.env.NODE_ENV === 'development'
                     ? 'development'

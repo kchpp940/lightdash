@@ -520,6 +520,22 @@ export type HealthState = {
          */
         previewOrigin: string | null;
     };
+    preflight?: {
+        processType: 'api' | 'scheduler' | 'worker';
+        port: number;
+        results: Array<{
+            id: string;
+            label: string;
+            status: 'pass' | 'fail' | 'warn';
+            message: string;
+            remediation?: string;
+            durationMs?: number;
+        }>;
+        generatedAt: string;
+        passCount: number;
+        warnCount: number;
+        failCount: number;
+    };
 };
 
 // Deploy Session Types

@@ -18,6 +18,7 @@ import CreateProject from './pages/CreateProject';
 import CreateProjectSettings from './pages/CreateProjectSettings';
 import Dashboard from './pages/Dashboard';
 import DashboardHistory from './pages/DashboardHistory';
+import DevHealth from './pages/DevHealth';
 import Explorer from './pages/Explorer';
 import Home from './pages/Home';
 import Invite from './pages/Invite';
@@ -54,6 +55,10 @@ const FALLBACK_ROUTE: RouteObject = {
 };
 
 const PUBLIC_ROUTES: RouteObject[] = [
+    {
+        path: '/dev/health',
+        element: <DevHealth />,
+    },
     {
         path: '/auth/popup/:status',
         element: <AuthPopupResult />,

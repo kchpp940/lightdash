@@ -14,9 +14,6 @@ import { useEffect, useMemo } from 'react';
 import { lightdashApi } from '../../api';
 import useDashboardContext from '../../providers/Dashboard/useDashboardContext';
 import useDashboardTileStatusContext from '../../providers/Dashboard/useDashboardTileStatusContext';
-import {
-    buildDashboardChartQueryParams,
-} from '../../providers/Dashboard/dashboardStateAdapter';
 import { convertDateDashboardFilters } from '../../utils/dateFilter';
 import { useExplore } from '../useExplore';
 import { useQueryRetryConfig } from '../useQueryRetry';
@@ -234,35 +231,37 @@ export const useDashboardChartReadyQuery = (
             const isEmbedContext =
                 requestedContext === QueryExecutionContext.EMBED;
 
-            const baseParams = buildDashboardChartQueryParams({
-                tileUuid,
-                chartUuid: chartUuid!,
-                dashboardUuid: dashboardUuid!,
-                dashboardFilters: timezoneFixFilters,
-                dashboardSorts,
-                dateZoomGranularity: granularity,
-                parameterValues,
-                invalidateCache,
-                context: effectiveContext,
-                pivotResults: useSqlPivotResults?.enabled,
-            });
-
             const executeQueryResponse = isEmbedContext
                 ? await postEmbedDashboardTileQuery(
                       chartQuery.data.projectUuid,
                       {
                           tileUuid,
-                          dashboardFilters: baseParams.dashboardFilters,
-                          dashboardSorts: baseParams.dashboardSorts,
-                          dateZoom: baseParams.dateZoom,
-                          invalidateCache: baseParams.invalidateCache,
-                          parameters: baseParams.parameters,
-                          pivotResults: baseParams.pivotResults,
+                          dashboardFilters: timezoneFixFilters,
+                          dashboardSorts,
+                          dateZoom: {
+                              granularity,
+                          },
+                          invalidateCache,
+                          parameters: parameterValues,
+                          pivotResults: useSqlPivotResults?.enabled,
                       },
                   )
                 : await executeAsyncDashboardChartQuery(
                       chartQuery.data.projectUuid,
-                      baseParams,
+                      {
+                          context: effectiveContext,
+                          tileUuid,
+                          chartUuid: chartUuid!,
+                          dashboardUuid: dashboardUuid!,
+                          dashboardFilters: timezoneFixFilters,
+                          dashboardSorts,
+                          dateZoom: {
+                              granularity,
+                          },
+                          invalidateCache,
+                          parameters: parameterValues,
+                          pivotResults: useSqlPivotResults?.enabled,
+                      },
                   );
 
             return {

@@ -27,9 +27,6 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { lightdashApi } from '../api';
 import { pollForResults } from '../features/queryRunner/executeQuery';
-import {
-    buildDateZoomQueryParam,
-} from '../providers/Dashboard/dashboardStateAdapter';
 import { convertDateFilters } from '../utils/dateFilter';
 import useQueryError from './useQueryError';
 import { useServerFeatureFlag } from './useServerOrClientFeatureFlag';
@@ -162,7 +159,11 @@ const executeAsyncQuery = (
                     filters: convertDateFilters(data.query.filters),
                     timezone: data.query.timezone ?? undefined,
                     exploreName: data.tableId,
-                    dateZoom: buildDateZoomQueryParam(data.dateZoomGranularity),
+                    dateZoom: data.dateZoomGranularity
+                        ? {
+                              granularity: data.dateZoomGranularity,
+                          }
+                        : undefined,
                 },
                 invalidateCache: data.invalidateCache,
                 usePreAggregateCache: data.usePreAggregateCache,

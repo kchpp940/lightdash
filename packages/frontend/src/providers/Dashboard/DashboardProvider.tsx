@@ -1,5 +1,7 @@
 import {
     applyDimensionOverrides,
+    compressDashboardFiltersToParam,
+    convertDashboardFiltersParamToDashboardFilters,
     DashboardTileTypes,
     DateGranularity,
     FilterInteractivityValues,
@@ -63,16 +65,6 @@ import {
 } from '../../hooks/useSavedDashboardFiltersOverrides';
 import DashboardContext from './context';
 import DashboardTileStatusProvider from './DashboardTileStatusProvider';
-import {
-    buildDashboardUrlSearch,
-    convertDashboardParametersToQueryParams,
-    convertSchedulerParametersToDashboardParameters,
-    countAppliedParameters,
-    DASHBOARD_STORAGE_KEYS,
-    getMissingRequiredParameters,
-    parseDashboardUrlState,
-    readDateZoomFromUrl,
-} from './dashboardStateAdapter';
 import useDashboardContext from './useDashboardContext';
 import useDashboardTileStatusContext from './useDashboardTileStatusContext';
 
@@ -353,9 +345,17 @@ const DashboardProviderInner: React.FC<DashboardProviderProps> = ({
     // Apply scheduler parameters when provided (for scheduled deliveries)
     useEffect(() => {
         if (schedulerParameters) {
-            setSavedParameters(
-                convertSchedulerParametersToDashboardParameters(schedulerParameters),
+            // Convert ParametersValuesMap to DashboardParameters format
+            const dashboardParams: DashboardParameters = Object.fromEntries(
+                Object.entries(schedulerParameters).map(([key, value]) => [
+                    key,
+                    {
+                        parameterName: key,
+                        value,
+                    },
+                ]),
             );
+            setSavedParameters(dashboardParams);
         }
     }, [schedulerParameters]);
 
@@ -478,15 +478,24 @@ const DashboardProviderInner: React.FC<DashboardProviderProps> = ({
         }
     }, [dashboardTiles]);
 
-    const parameterValues = useMemo(
-        () => convertDashboardParametersToQueryParams(parameters),
-        [parameters],
-    );
+    const parameterValues = useMemo(() => {
+        return Object.entries(parameters).reduce((acc, [key, parameter]) => {
+            if (
+                parameter.value !== null &&
+                parameter.value !== undefined &&
+                parameter.value !== ''
+            ) {
+                acc[key] = parameter.value;
+            }
+            return acc;
+        }, {} as ParametersValuesMap);
+    }, [parameters]);
 
-    const selectedParametersCount = useMemo(
-        () => countAppliedParameters(parameterValues),
-        [parameterValues],
-    );
+    const selectedParametersCount = useMemo(() => {
+        return Object.values(parameterValues).filter(
+            (value) => value !== null && value !== '' && value !== undefined,
+        ).length;
+    }, [parameterValues]);
 
     // Calculate aggregated parameter references from all tiles
     const dashboardParameterReferences = useMemo(() => {
@@ -508,15 +517,17 @@ const DashboardProviderInner: React.FC<DashboardProviderProps> = ({
         }
     }, [projectParameters, addParameterDefinitions]);
 
-    const missingRequiredParameters = useMemo(
-        () =>
-            getMissingRequiredParameters(
-                dashboardParameterReferences,
-                parameters,
-                parameterDefinitions,
-            ),
-        [dashboardParameterReferences, parameters, parameterDefinitions],
-    );
+    const missingRequiredParameters = useMemo(() => {
+        // If no parameter references, return empty array
+        if (!dashboardParameterReferences.size) return [];
+
+        // Missing required parameters are the ones that are not set and don't have a default value
+        return Array.from(dashboardParameterReferences).filter(
+            (parameterName) =>
+                !parameters[parameterName] &&
+                !parameterDefinitions[parameterName]?.default,
+        );
+    }, [dashboardParameterReferences, parameters, parameterDefinitions]);
 
     const [chartsWithDateZoomApplied, setChartsWithDateZoomApplied] =
         useState<Set<string>>();
@@ -528,17 +539,22 @@ const DashboardProviderInner: React.FC<DashboardProviderProps> = ({
             return;
         }
 
-        const currentSearch = new URLSearchParams(search).toString();
-        const newSearch = buildDashboardUrlSearch(
-            { dateZoom: dateZoomGranularity },
-            search,
-        );
+        const currentParams = new URLSearchParams(search);
+        const newParams = new URLSearchParams(search);
+        if (dateZoomGranularity === undefined) {
+            newParams.delete('dateZoom');
+        } else {
+            newParams.set('dateZoom', dateZoomGranularity.toLowerCase());
+        }
+
+        const currentSearch = currentParams.toString();
+        const newSearch = newParams.toString();
 
         if (currentSearch !== newSearch) {
             void navigate(
                 {
                     pathname,
-                    search: newSearch,
+                    search: newParams.toString(),
                 },
                 { replace: true },
             );
@@ -880,23 +896,39 @@ const DashboardProviderInner: React.FC<DashboardProviderProps> = ({
             return;
         }
 
-        const currentSearch = new URLSearchParams(search).toString();
-        const newSearch = buildDashboardUrlSearch(
-            {
-                temporaryFilters:
-                    safeTemporaryFilters?.dimensions?.length === 0 &&
-                    safeTemporaryFilters?.metrics?.length === 0
-                        ? undefined
-                        : safeTemporaryFilters,
-                filters: hasSavedFiltersOverrides(
-                    overridesForSavedDashboardFilters,
-                )
-                    ? overridesForSavedDashboardFilters
-                    : undefined,
-            },
-            search,
-        );
+        const currentParams = new URLSearchParams(search);
+        const newParams = new URLSearchParams(search);
 
+        if (
+            safeTemporaryFilters?.dimensions?.length === 0 &&
+            safeTemporaryFilters?.metrics?.length === 0
+        ) {
+            newParams.delete('tempFilters');
+        } else {
+            newParams.set(
+                'tempFilters',
+                JSON.stringify(
+                    compressDashboardFiltersToParam(safeTemporaryFilters),
+                ),
+            );
+        }
+
+        if (hasSavedFiltersOverrides(overridesForSavedDashboardFilters)) {
+            newParams.set(
+                'filters',
+                JSON.stringify(
+                    compressDashboardFiltersToParam(
+                        overridesForSavedDashboardFilters,
+                    ),
+                ),
+            );
+        } else {
+            newParams.delete('filters');
+        }
+
+        // Only navigate if search params actually changed
+        const newSearch = newParams.toString();
+        const currentSearch = currentParams.toString();
         if (newSearch !== currentSearch) {
             void navigate(
                 {
@@ -915,30 +947,6 @@ const DashboardProviderInner: React.FC<DashboardProviderProps> = ({
         search,
         embed.mode,
     ]);
-
-    // Sync parameters to URL
-    // Only sync URL in regular dashboards or 'direct' embed mode (not 'sdk' mode)
-    useEffect(() => {
-        if (embed.mode === 'sdk') {
-            return;
-        }
-
-        const currentSearch = new URLSearchParams(search).toString();
-        const newSearch = buildDashboardUrlSearch(
-            { parameters: parameterValues },
-            search,
-        );
-
-        if (currentSearch !== newSearch) {
-            void navigate(
-                {
-                    pathname,
-                    search: newSearch,
-                },
-                { replace: true },
-            );
-        }
-    }, [parameterValues, search, navigate, pathname, embed.mode]);
 
     useEffect(() => {
         if (
@@ -989,15 +997,27 @@ const DashboardProviderInner: React.FC<DashboardProviderProps> = ({
 
     // Gets filters and dateZoom from URL and storage after redirect
     useMount(() => {
-        const urlState = parseDashboardUrlState(search);
+        const searchParams = new URLSearchParams(search);
 
-        if (urlState.dateZoom) {
-            setDateZoomGranularity(urlState.dateZoom);
+        // Date zoom
+        const dateZoomParam = searchParams.get('dateZoom');
+        if (dateZoomParam) {
+            const standardMatch = Object.values(DateGranularity).find(
+                (granularity) =>
+                    granularity.toLowerCase() === dateZoomParam.toLowerCase(),
+            );
+            if (standardMatch) {
+                setDateZoomGranularity(standardMatch);
+            } else {
+                // Custom granularity — use the param value directly
+                setDateZoomGranularity(dateZoomParam);
+            }
         }
 
         // Temp filters
+        const tempFilterSearchParam = searchParams.get('tempFilters');
         const filtersStorageKey = dashboardUuid
-            ? DASHBOARD_STORAGE_KEYS.UNSAVED_FILTERS(dashboardUuid)
+            ? `unsavedDashboardFilters:${dashboardUuid}`
             : null;
         const unsavedDashboardFiltersRaw = filtersStorageKey
             ? sessionStorage.getItem(filtersStorageKey)
@@ -1023,15 +1043,20 @@ const DashboardProviderInner: React.FC<DashboardProviderProps> = ({
                 });
             }
         }
-        if (urlState.temporaryFilters) {
-            setDashboardTemporaryFilters(urlState.temporaryFilters);
-        }
-        if (urlState.parameters) {
-            setParameters(
-                convertSchedulerParametersToDashboardParameters(
-                    urlState.parameters,
-                ),
-            );
+        if (tempFilterSearchParam) {
+            try {
+                setDashboardTemporaryFilters(
+                    convertDashboardFiltersParamToDashboardFilters(
+                        JSON.parse(tempFilterSearchParam),
+                    ),
+                );
+            } catch {
+                showToastWarning({
+                    title: 'Could not restore filters from URL',
+                    subtitle:
+                        'The link appears to be incomplete. Please ask for it to be shared again.',
+                });
+            }
         }
     });
 
@@ -1046,7 +1071,8 @@ const DashboardProviderInner: React.FC<DashboardProviderProps> = ({
             dashboard?.config?.defaultDateZoomGranularity &&
             !dashboard?.config?.isDateZoomDisabled
         ) {
-            const dateZoomParam = readDateZoomFromUrl(searchRef.current);
+            const searchParams = new URLSearchParams(searchRef.current);
+            const dateZoomParam = searchParams.get('dateZoom');
             // Only apply default if no URL override is present
             if (!dateZoomParam) {
                 setDateZoomGranularity(

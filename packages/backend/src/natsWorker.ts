@@ -9,6 +9,7 @@ import {
     type NatsWorkerStream,
 } from './nats/natsConfig';
 import NatsWorkerApp from './NatsWorkerApp';
+import { runPreflight } from './preflight';
 
 const parseStreams = (): NatsWorkerStream[] => {
     const streams: NatsWorkerStream[] = [];
@@ -30,11 +31,22 @@ process.on('uncaughtException', () => {
 
 (async () => {
     if (process.env.CI !== 'true') {
+        const port =
+            Number(process.env.NATS_WORKER_PORT) ||
+            Number(process.env.PORT) ||
+            8082;
+
+        await runPreflight({
+            lightdashConfig,
+            port,
+            processType: 'worker',
+        });
+
         const eeArgs = await getEnterpriseAppArguments();
         const streams = parseStreams();
         const natsWorkerApp = new NatsWorkerApp({
             lightdashConfig,
-            port: process.env.NATS_WORKER_PORT || process.env.PORT || 8082,
+            port,
             environment:
                 process.env.NODE_ENV === 'development'
                     ? 'development'

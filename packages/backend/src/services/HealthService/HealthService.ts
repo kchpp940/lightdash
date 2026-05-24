@@ -12,6 +12,7 @@ import { MigrationModel } from '../../models/MigrationModel/MigrationModel';
 import { OrganizationModel } from '../../models/OrganizationModel';
 import { VERSION } from '../../version';
 import { BaseService } from '../BaseService';
+import { getLatestPreflightSummary } from '../../preflight';
 
 type HealthServiceArguments = {
     lightdashConfig: LightdashConfig;
@@ -84,6 +85,8 @@ export class HealthService extends BaseService {
                 2,
             )}ms`,
         );
+
+        const preflight = getLatestPreflightSummary();
 
         return {
             healthy: true,
@@ -239,6 +242,24 @@ export class HealthService extends BaseService {
             dataApps: {
                 previewOrigin: this.lightdashConfig.appRuntime.previewOrigin,
             },
+            preflight: preflight
+                ? {
+                      processType: preflight.processType,
+                      port: preflight.port,
+                      results: preflight.results.map((r) => ({
+                          id: r.id,
+                          label: r.label,
+                          status: r.status,
+                          message: r.message,
+                          remediation: r.remediation,
+                          durationMs: r.durationMs,
+                      })),
+                      generatedAt: preflight.generatedAt,
+                      passCount: preflight.passCount,
+                      warnCount: preflight.warnCount,
+                      failCount: preflight.failCount,
+                  }
+                : undefined,
         };
     }
 

@@ -5,6 +5,7 @@ import { compression } from 'vite-plugin-compression2';
 import monacoEditorPlugin from 'vite-plugin-monaco-editor';
 import svgrPlugin from 'vite-plugin-svgr';
 import { defineConfig } from 'vitest/config';
+import devHealthPlugin from './src/dev/viteHealthPlugin';
 
 const FE_PORT = process.env.FE_PORT ? parseInt(process.env.FE_PORT) : 3000;
 const FE_HOST = process.env.FE_HOST;
@@ -25,6 +26,7 @@ export default defineConfig({
         }),
         svgrPlugin(),
         reactPlugin(),
+        devHealthPlugin(),
         monacoEditorPlugin({
             forceBuildCDN: true,
             languageWorkers: ['editorWorkerService', 'json', 'html'],
