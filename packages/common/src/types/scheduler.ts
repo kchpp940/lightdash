@@ -536,6 +536,18 @@ export type TraceTaskBase = {
     projectUuid: string;
     userUuid: string;
     schedulerUuid?: string;
+    /**
+     * Stable identifier shared across every task spawned by a single scheduled
+     * delivery. Used to correlate logs, analytics events, and scheduler job
+     * records (render, CSV/PDF generation, email/Slack/Teams/Google Chat
+     * notifications) under a single "delivery trace".
+     *
+     * Generated once in `handleScheduledDelivery` and propagated through
+     * every downstream notification/export payload so that any failure can
+     * be traced back to the originating scheduler, target, format, and
+     * stage.
+     */
+    deliveryTraceId?: string;
 };
 
 export type ManagedAgentHeartbeatTriggeredBy = 'cron' | 'manual' | 'on_enable';

@@ -51,6 +51,22 @@ describe('buildSchedulerLogContext', () => {
             }),
         ).toEqual({ job_id: 'job-1' });
     });
+
+    it('includes deliveryTraceId and stage when provided', () => {
+        expect(
+            buildSchedulerLogContext({
+                jobId: 'job-1',
+                schedulerUuid: 'sched-1',
+                deliveryTraceId: 'deli_abc123',
+                stage: 'send_slack',
+            }),
+        ).toEqual({
+            job_id: 'job-1',
+            scheduler_uuid: 'sched-1',
+            delivery_trace_id: 'deli_abc123',
+            stage: 'send_slack',
+        });
+    });
 });
 
 describe('setSchedulerJobLogContext', () => {
@@ -67,12 +83,16 @@ describe('setSchedulerJobLogContext', () => {
                 jobId: 'job-42',
                 schedulerUuid: 'sched-42',
                 schedulerName: 'Weekly sync',
+                deliveryTraceId: 'deli_xyz',
+                stage: 'created',
             });
             const ctx = ExecutionContext.get<ExecutionContextInfo>();
             expect(ctx.scheduler).toEqual({
                 job_id: 'job-42',
                 scheduler_uuid: 'sched-42',
                 scheduler_name: 'Weekly sync',
+                delivery_trace_id: 'deli_xyz',
+                stage: 'created',
             });
         }, initial);
     });

@@ -15,7 +15,7 @@ import {
 import { Sidebar } from '../features/sqlRunner';
 import { ContentPanel } from '../features/sqlRunner/components/ContentPanel';
 import { Header } from '../features/sqlRunner/components/Header';
-import { useRestoreSavedSqlChart } from '../features/sqlRunner/hooks/useRestoreSavedSqlChart';
+import { useSavedSqlChart } from '../features/sqlRunner/hooks/useSavedSqlCharts';
 import { useSqlRunnerShareUrl } from '../features/sqlRunner/hooks/useSqlRunnerShareUrl';
 import { store } from '../features/sqlRunner/store';
 import {
@@ -29,6 +29,7 @@ import {
     setParameterValues,
     setProjectUuid,
     setQuoteChar,
+    setSavedChartData,
     setSidebarOpen,
     setSql,
     setState,
@@ -131,10 +132,17 @@ const SqlRunner = ({
         }
     }, [dispatch, location, navigate]);
 
-    const { error: chartError } = useRestoreSavedSqlChart({
+    const { data, error: chartError } = useSavedSqlChart({
         projectUuid,
         slug: params.slug,
     });
+
+    useEffect(() => {
+        if (data) {
+            dispatch(setSavedChartData(data));
+            dispatch(setChartConfig(data.config));
+        }
+    }, [dispatch, data]);
 
     useEffect(() => {
         if (project?.warehouseConnection?.type) {

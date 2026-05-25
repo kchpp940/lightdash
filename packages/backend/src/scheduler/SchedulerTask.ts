@@ -196,69 +196,13 @@ export type SchedulerTaskArguments = {
     preAggregateMaterializationService: PreAggregateMaterializationService;
 };
 
-/**
- * Builds the scheduler sub-context from a partial set of attribution fields.
- * Pure function — used directly in tests; the default updater calls it.
- *
- * Returns `null` when no fields are populated so callers can short-circuit
- * the ExecutionContext write.
- */
-export function buildSchedulerLogContext(args: {
-    jobId?: string;
-    schedulerUuid?: string;
-    schedulerName?: string;
-    savedSqlUuid?: string | null;
-}): NonNullable<ExecutionContextInfo['scheduler']> | null {
-    const schedulerCtx: NonNullable<ExecutionContextInfo['scheduler']> = {};
-    if (args.schedulerUuid) schedulerCtx.scheduler_uuid = args.schedulerUuid;
-    if (args.schedulerName) schedulerCtx.scheduler_name = args.schedulerName;
-    if (args.savedSqlUuid) schedulerCtx.saved_sql_uuid = args.savedSqlUuid;
-    if (args.jobId) schedulerCtx.job_id = args.jobId;
-    return Object.keys(schedulerCtx).length === 0 ? null : schedulerCtx;
-}
-
-/**
- * Strategy used to write scheduler attribution into the surrounding log
- * context. Injected so tests can supply a spy; the default writes through
- * the AsyncLocalStorage-backed `ExecutionContext`.
- */
-export type SchedulerLogContextUpdater = (
-    update: Pick<ExecutionContextInfo, 'scheduler'>,
-) => void;
-
-const defaultSchedulerLogContextUpdater: SchedulerLogContextUpdater = (
-    update,
-) => {
-    if (!ExecutionContext.exists()) return;
-    ExecutionContext.update(update as unknown as Record<string, unknown>);
-};
-
-/**
- * Stamps the current job's log context with scheduler/sync attribution so
- * every downstream log line and warehouse `queryTags` row carries the
- * originating scheduler_uuid, scheduler_name, saved_sql_uuid, and job_id.
- *
- * Called once per scheduler task entry point. Replaces any prior scheduler
- * sub-context. Organization context (organization_uuid, organization_name)
- * is set centrally by SchedulerTaskTracer before the task runs.
- *
- * The context updater is injected (default: writes through ExecutionContext)
- * so unit tests can verify the built sub-context without setting up
- * AsyncLocalStorage.
- */
-export function setSchedulerJobLogContext(
-    args: {
-        jobId?: string;
-        schedulerUuid?: string;
-        schedulerName?: string;
-        savedSqlUuid?: string | null;
-    },
-    update: SchedulerLogContextUpdater = defaultSchedulerLogContextUpdater,
-) {
-    const scheduler = buildSchedulerLogContext(args);
-    if (!scheduler) return;
-    update({ scheduler });
-}
+export {
+    SchedulerDeliveryStage,
+    SchedulerDeliveryTracer,
+    buildSchedulerLogContext,
+    setSchedulerJobLogContext,
+    type SchedulerLogContextUpdater,
+} from './SchedulerDeliveryTracer';
 
 export default class SchedulerTask {
     protected readonly lightdashConfig: LightdashConfig;
@@ -430,6 +374,7 @@ export default class SchedulerTask {
         scheduler: CreateSchedulerAndTargets,
         jobId: string,
         expirationSecondsOverride?: number,
+        deliveryTraceId?: string,
     ): Promise<NotificationPayloadBase['page']> {
         const {
             createdBy: userUuid,
@@ -504,6 +449,14 @@ export default class SchedulerTask {
         switch (format) {
             case SchedulerFormat.IMAGE:
                 try {
+                    setSchedulerJobLogContext({
+                        jobId,
+                        schedulerUuid,
+                        schedulerName: scheduler.name,
+                        savedSqlUuid: scheduler.savedSqlUuid,
+                        deliveryTraceId,
+                        stage: SchedulerDeliveryStage.RENDER_IMAGE,
+                    });
                     const imageId = `slack-image-notification-${nanoid()}`;
                     const imageOptions = isSchedulerImageOptions(
                         scheduler.options,
@@ -568,6 +521,14 @@ export default class SchedulerTask {
                 break;
             case SchedulerFormat.PDF:
                 try {
+                    setSchedulerJobLogContext({
+                        jobId,
+                        schedulerUuid,
+                        schedulerName: scheduler.name,
+                        savedSqlUuid: scheduler.savedSqlUuid,
+                        deliveryTraceId,
+                        stage: SchedulerDeliveryStage.GENERATE_PDF,
+                    });
                     const pdfId = `pdf-notification-${nanoid()}`;
                     const unfurlPdf = await this.unfurlService.unfurlImage({
                         url: minimalUrl,
@@ -614,6 +575,14 @@ export default class SchedulerTask {
                 throw new Error("Don't fetch csv for gsheets");
             case SchedulerFormat.CSV:
             case SchedulerFormat.XLSX:
+                setSchedulerJobLogContext({
+                    jobId,
+                    schedulerUuid,
+                    schedulerName: scheduler.name,
+                    savedSqlUuid: scheduler.savedSqlUuid,
+                    deliveryTraceId,
+                    stage: SchedulerDeliveryStage.GENERATE_CSV,
+                });
                 const sessionUser =
                     await this.userService.getSessionByUserUuid(userUuid);
                 const account = Account.fromSession(sessionUser);
@@ -1074,6 +1043,7 @@ export default class SchedulerTask {
     protected async sendSlackNotification(
         jobId: string,
         notification: SlackNotificationPayload,
+        tracer?: SchedulerDeliveryTracer,
     ) {
         const {
             schedulerUuid,
@@ -1081,13 +1051,23 @@ export default class SchedulerTask {
             channel,
             scheduledTime,
             scheduler,
+            deliveryTraceId,
         } = notification;
-        setSchedulerJobLogContext({
-            jobId,
-            schedulerUuid,
-            schedulerName: scheduler.name,
-            savedSqlUuid: scheduler.savedSqlUuid,
-        });
+
+        if (!tracer) {
+            tracer = new SchedulerDeliveryTracer({
+                deliveryTraceId,
+                jobId,
+                schedulerUuid,
+                schedulerName: scheduler.name,
+                savedSqlUuid: scheduler.savedSqlUuid,
+                target: channel,
+                targetUuid: schedulerSlackTargetUuid,
+                format: scheduler.format,
+            });
+        }
+        tracer.stamp(SchedulerDeliveryStage.SEND_SLACK);
+
         this.analytics.track({
             event: 'scheduler_notification_job.started',
             anonymousId: LightdashAnalytics.anonymousId,
@@ -1099,6 +1079,7 @@ export default class SchedulerTask {
                 schedulerId: schedulerUuid,
                 schedulerTargetId: schedulerSlackTargetUuid,
                 groupId: notification.jobGroup,
+                ...tracer.analyticsProps(),
                 type: 'slack',
                 sendNow: schedulerUuid === undefined,
                 isThresholdAlert: scheduler.thresholds !== undefined,
@@ -1130,11 +1111,11 @@ export default class SchedulerTask {
                 target: channel,
                 targetType: 'slack',
                 status: SchedulerJobStatus.STARTED,
-                details: {
+                details: tracer.jobDetails({
                     projectUuid: notification.projectUuid,
                     organizationUuid: notification.organizationUuid,
                     createdByUserUuid: notification.userUuid,
-                },
+                }),
             });
 
             // Backwards compatibility for old scheduled deliveries
@@ -1148,6 +1129,7 @@ export default class SchedulerTask {
                     scheduler,
                     jobId,
                     slackExpiration,
+                    deliveryTraceId,
                 ));
 
             const {
@@ -1365,8 +1347,8 @@ export default class SchedulerTask {
                     schedulerId: schedulerUuid,
                     schedulerTargetId: schedulerSlackTargetUuid,
                     groupId: notification.jobGroup,
+                    ...tracer.analyticsProps(),
                     type: 'slack',
-                    format,
                     ...getSchedulerResourceTypeAndId(scheduler),
                     sendNow: schedulerUuid === undefined,
                     isThresholdAlert: scheduler.thresholds !== undefined,
@@ -1382,11 +1364,11 @@ export default class SchedulerTask {
                 target: channel,
                 targetType: 'slack',
                 status: SchedulerJobStatus.COMPLETED,
-                details: {
+                details: tracer.jobDetails({
                     projectUuid: notification.projectUuid,
                     organizationUuid: notification.organizationUuid,
                     createdByUserUuid: notification.userUuid,
-                },
+                }),
             });
         } catch (e) {
             this.analytics.track({
@@ -1401,6 +1383,7 @@ export default class SchedulerTask {
                     schedulerId: schedulerUuid,
                     schedulerTargetId: schedulerSlackTargetUuid,
                     groupId: notification.jobGroup,
+                    ...tracer.analyticsProps(),
                     type: 'slack',
                     sendNow: schedulerUuid === undefined,
                     isThresholdAlert: scheduler.thresholds !== undefined,
@@ -1417,7 +1400,7 @@ export default class SchedulerTask {
                 scheduledTime,
                 targetType: 'slack',
                 status: SchedulerJobStatus.ERROR,
-                details: {
+                details: tracer.jobDetails({
                     error: translatedSlackError?.error ?? getErrorMessage(e),
                     ...(translatedSlackError && {
                         slackErrorCode: translatedSlackError.slackErrorCode,
@@ -1425,7 +1408,7 @@ export default class SchedulerTask {
                     projectUuid: notification.projectUuid,
                     organizationUuid: notification.organizationUuid,
                     createdByUserUuid: notification.userUuid,
-                },
+                }),
             });
 
             if (e instanceof SlackInstallationNotFoundError) {
@@ -1450,6 +1433,7 @@ export default class SchedulerTask {
     protected async sendMsTeamsNotification(
         jobId: string,
         notification: MsTeamsNotificationPayload,
+        tracer?: SchedulerDeliveryTracer,
     ) {
         const {
             schedulerUuid,
@@ -1457,13 +1441,23 @@ export default class SchedulerTask {
             webhook,
             scheduledTime,
             scheduler,
+            deliveryTraceId,
         } = notification;
-        setSchedulerJobLogContext({
-            jobId,
-            schedulerUuid,
-            schedulerName: scheduler.name,
-            savedSqlUuid: scheduler.savedSqlUuid,
-        });
+
+        if (!tracer) {
+            tracer = new SchedulerDeliveryTracer({
+                deliveryTraceId,
+                jobId,
+                schedulerUuid,
+                schedulerName: scheduler.name,
+                savedSqlUuid: scheduler.savedSqlUuid,
+                target: webhook,
+                targetUuid: schedulerMsTeamsTargetUuid,
+                format: scheduler.format,
+            });
+        }
+        tracer.stamp(SchedulerDeliveryStage.SEND_MSTEAMS);
+
         this.analytics.track({
             event: 'scheduler_notification_job.started',
             anonymousId: LightdashAnalytics.anonymousId,
@@ -1475,6 +1469,7 @@ export default class SchedulerTask {
                 schedulerId: schedulerUuid,
                 schedulerTargetId: schedulerMsTeamsTargetUuid,
                 groupId: notification.jobGroup,
+                ...tracer.analyticsProps(),
                 type: 'msteams',
                 sendNow: schedulerUuid === undefined,
                 isThresholdAlert: scheduler.thresholds !== undefined,
@@ -1508,11 +1503,11 @@ export default class SchedulerTask {
                 target: webhook,
                 targetType: 'msteams',
                 status: SchedulerJobStatus.STARTED,
-                details: {
+                details: tracer.jobDetails({
                     projectUuid: notification.projectUuid,
                     organizationUuid: notification.organizationUuid,
                     createdByUserUuid: notification.userUuid,
-                },
+                }),
             });
 
             // Backwards compatibility for old scheduled deliveries
@@ -1526,6 +1521,7 @@ export default class SchedulerTask {
                     scheduler,
                     jobId,
                     msTeamsExpiration,
+                    deliveryTraceId,
                 ));
 
             const {
@@ -1626,6 +1622,7 @@ export default class SchedulerTask {
                     schedulerId: schedulerUuid,
                     schedulerTargetId: schedulerMsTeamsTargetUuid,
                     groupId: notification.jobGroup,
+                    ...tracer.analyticsProps(),
                     type: 'msteams',
                     format,
                     ...getSchedulerResourceTypeAndId(scheduler),
@@ -1643,11 +1640,12 @@ export default class SchedulerTask {
                 target: webhook,
                 targetType: 'msteams',
                 status: SchedulerJobStatus.COMPLETED,
-                details: {
+                details: tracer.jobDetails({
                     projectUuid: notification.projectUuid,
                     organizationUuid: notification.organizationUuid,
                     createdByUserUuid: notification.userUuid,
-                },
+                    format,
+                }),
             });
         } catch (e) {
             this.analytics.track({
@@ -1662,6 +1660,7 @@ export default class SchedulerTask {
                     schedulerId: schedulerUuid,
                     schedulerTargetId: schedulerMsTeamsTargetUuid,
                     groupId: notification.jobGroup,
+                    ...tracer.analyticsProps(),
                     type: 'msteams',
                     sendNow: schedulerUuid === undefined,
                     isThresholdAlert: scheduler.thresholds !== undefined,
@@ -1677,12 +1676,12 @@ export default class SchedulerTask {
                 scheduledTime,
                 targetType: 'msteams',
                 status: SchedulerJobStatus.ERROR,
-                details: {
+                details: tracer.jobDetails({
                     error: getErrorMessage(e),
                     projectUuid: notification.projectUuid,
                     organizationUuid: notification.organizationUuid,
                     createdByUserUuid: notification.userUuid,
-                },
+                }),
             });
 
             throw e; // Cascade error to it can be retried by graphile
@@ -2426,6 +2425,7 @@ export default class SchedulerTask {
     protected async sendEmailNotification(
         jobId: string,
         notification: EmailNotificationPayload,
+        tracer?: SchedulerDeliveryTracer,
     ) {
         const {
             schedulerUuid,
@@ -2433,14 +2433,22 @@ export default class SchedulerTask {
             recipient,
             scheduledTime,
             scheduler,
+            deliveryTraceId,
         } = notification;
 
-        setSchedulerJobLogContext({
-            jobId,
-            schedulerUuid,
-            schedulerName: scheduler.name,
-            savedSqlUuid: scheduler.savedSqlUuid,
-        });
+        if (!tracer) {
+            tracer = new SchedulerDeliveryTracer({
+                deliveryTraceId,
+                jobId,
+                schedulerUuid,
+                schedulerName: scheduler.name,
+                savedSqlUuid: scheduler.savedSqlUuid,
+                target: recipient,
+                targetUuid: schedulerEmailTargetUuid,
+                format: scheduler.format,
+            });
+        }
+        tracer.stamp(SchedulerDeliveryStage.SEND_EMAIL);
 
         this.analytics.track({
             event: 'scheduler_notification_job.started',
@@ -2453,6 +2461,7 @@ export default class SchedulerTask {
                 schedulerId: schedulerUuid,
                 schedulerTargetId: schedulerEmailTargetUuid,
                 groupId: notification.jobGroup,
+                ...tracer.analyticsProps(),
                 type: 'email',
                 sendNow: schedulerUuid === undefined,
                 isThresholdAlert: scheduler.thresholds !== undefined,
@@ -2474,15 +2483,15 @@ export default class SchedulerTask {
                 schedulerUuid,
                 jobId,
                 jobGroup: notification.jobGroup,
-                details: {
-                    projectUuid: notification.projectUuid,
-                    organizationUuid: notification.organizationUuid,
-                    createdByUserUuid: notification.userUuid,
-                },
                 scheduledTime,
                 target: recipient,
                 targetType: 'email',
                 status: SchedulerJobStatus.STARTED,
+                details: tracer.jobDetails({
+                    projectUuid: notification.projectUuid,
+                    organizationUuid: notification.organizationUuid,
+                    createdByUserUuid: notification.userUuid,
+                }),
             });
 
             // Backwards compatibility for old scheduled deliveries
@@ -2496,6 +2505,7 @@ export default class SchedulerTask {
                     scheduler,
                     jobId,
                     emailExpiration,
+                    deliveryTraceId,
                 ));
 
             const {
@@ -2684,8 +2694,8 @@ export default class SchedulerTask {
                     schedulerId: schedulerUuid,
                     schedulerTargetId: schedulerEmailTargetUuid,
                     groupId: notification.jobGroup,
+                    ...tracer.analyticsProps(),
                     type: 'email',
-                    format,
                     withPdf: pdfFile !== undefined,
                     ...getSchedulerResourceTypeAndId(scheduler),
                     sendNow: schedulerUuid === undefined,
@@ -2697,15 +2707,15 @@ export default class SchedulerTask {
                 schedulerUuid,
                 jobId,
                 jobGroup: notification.jobGroup,
-                details: {
-                    projectUuid: notification.projectUuid,
-                    organizationUuid: notification.organizationUuid,
-                    createdByUserUuid: notification.userUuid,
-                },
                 scheduledTime,
                 target: recipient,
                 targetType: 'email',
                 status: SchedulerJobStatus.COMPLETED,
+                details: tracer.jobDetails({
+                    projectUuid: notification.projectUuid,
+                    organizationUuid: notification.organizationUuid,
+                    createdByUserUuid: notification.userUuid,
+                }),
             });
         } catch (e) {
             this.analytics.track({
@@ -2720,6 +2730,7 @@ export default class SchedulerTask {
                     schedulerId: schedulerUuid,
                     schedulerTargetId: schedulerEmailTargetUuid,
                     groupId: notification.jobGroup,
+                    ...tracer.analyticsProps(),
                     type: 'email',
                     sendNow: schedulerUuid === undefined,
                     isThresholdAlert: scheduler.thresholds !== undefined,
@@ -2733,12 +2744,12 @@ export default class SchedulerTask {
                 scheduledTime,
                 targetType: 'email',
                 status: SchedulerJobStatus.ERROR,
-                details: {
+                details: tracer.jobDetails({
                     error: getErrorMessage(e),
                     projectUuid: notification.projectUuid,
                     organizationUuid: notification.organizationUuid,
                     createdByUserUuid: notification.userUuid,
-                },
+                }),
                 target: recipient,
             });
 
@@ -2872,31 +2883,12 @@ export default class SchedulerTask {
         jobId: string,
         notification: GsheetsNotificationPayload,
     ) {
-        const { schedulerUuid, scheduledTime } = notification;
+        const { schedulerUuid, scheduledTime, deliveryTraceId } = notification;
 
-        setSchedulerJobLogContext({
-            jobId,
-            schedulerUuid,
-        });
-
-        this.analytics.track({
-            event: 'scheduler_notification_job.started',
-            anonymousId: LightdashAnalytics.anonymousId,
-            userId: notification.userUuid,
-            properties: {
-                jobId,
-                organizationId: notification.organizationUuid,
-                projectId: notification.projectUuid,
-                schedulerId: schedulerUuid,
-                schedulerTargetId: undefined,
-                groupId: notification.jobGroup,
-                type: 'gsheets',
-                sendNow: schedulerUuid === undefined,
-            },
-        });
         let sessionUser: SessionUser | undefined;
         let account: AccountType | undefined;
         let scheduler: SchedulerAndTargets | undefined;
+        let tracer: SchedulerDeliveryTracer | undefined;
 
         let deliveryUrl = this.lightdashConfig.siteUrl;
         try {
@@ -2909,6 +2901,33 @@ export default class SchedulerTask {
                 await this.schedulerService.schedulerModel.getSchedulerAndTargets(
                     schedulerUuid,
                 );
+
+            tracer = new SchedulerDeliveryTracer({
+                deliveryTraceId,
+                jobId,
+                schedulerUuid,
+                schedulerName: scheduler.name,
+                savedSqlUuid: scheduler.savedSqlUuid,
+                format: scheduler.format,
+            });
+            tracer.stamp(SchedulerDeliveryStage.UPLOAD_GSHEETS);
+
+            this.analytics.track({
+                event: 'scheduler_notification_job.started',
+                anonymousId: LightdashAnalytics.anonymousId,
+                userId: notification.userUuid,
+                properties: {
+                    jobId,
+                    organizationId: notification.organizationUuid,
+                    projectId: notification.projectUuid,
+                    schedulerId: schedulerUuid,
+                    schedulerTargetId: undefined,
+                    groupId: notification.jobGroup,
+                    ...tracer.analyticsProps(),
+                    type: 'gsheets',
+                    sendNow: schedulerUuid === undefined,
+                },
+            });
 
             const { format, savedChartUuid, dashboardUuid, thresholds } =
                 scheduler;
@@ -2933,11 +2952,11 @@ export default class SchedulerTask {
                 target: gdriveId,
                 targetType: 'gsheets',
                 status: SchedulerJobStatus.STARTED,
-                details: {
+                details: tracer.jobDetails({
                     projectUuid: notification.projectUuid,
                     organizationUuid: notification.organizationUuid,
                     createdByUserUuid: notification.userUuid,
-                },
+                }),
             });
             sessionUser = await this.userService.getSessionByUserUuid(
                 scheduler.createdBy,
@@ -3309,8 +3328,8 @@ export default class SchedulerTask {
                     schedulerId: schedulerUuid,
                     schedulerTargetId: undefined,
                     groupId: notification.jobGroup,
+                    ...tracer.analyticsProps(),
                     type: 'gsheets',
-                    format,
                     ...getSchedulerResourceTypeAndId(scheduler),
                     sendNow: schedulerUuid === undefined,
                 },
@@ -3324,13 +3343,19 @@ export default class SchedulerTask {
                 target: gdriveId,
                 targetType: 'gsheets',
                 status: SchedulerJobStatus.COMPLETED,
-                details: {
+                details: tracer.jobDetails({
                     projectUuid: notification.projectUuid,
                     organizationUuid: notification.organizationUuid,
                     createdByUserUuid: notification.userUuid,
-                },
+                }),
             });
         } catch (e) {
+            const fallbackTracer = tracer ?? new SchedulerDeliveryTracer({
+                deliveryTraceId,
+                jobId,
+                schedulerUuid,
+                format: scheduler?.format,
+            });
             this.analytics.track({
                 event: 'scheduler_notification_job.failed',
                 anonymousId: LightdashAnalytics.anonymousId,
@@ -3343,6 +3368,7 @@ export default class SchedulerTask {
                     schedulerId: schedulerUuid,
                     schedulerTargetId: undefined,
                     groupId: notification.jobGroup,
+                    ...fallbackTracer.analyticsProps(),
                     type: 'gsheets',
                     sendNow: schedulerUuid === undefined,
                 },
@@ -3355,12 +3381,12 @@ export default class SchedulerTask {
                 scheduledTime,
                 targetType: 'gsheets',
                 status: SchedulerJobStatus.ERROR,
-                details: {
+                details: fallbackTracer.jobDetails({
                     error: getErrorMessage(e),
                     projectUuid: notification.projectUuid,
                     organizationUuid: notification.organizationUuid,
                     createdByUserUuid: notification.userUuid,
-                },
+                }),
             });
 
             const shouldDisableSync =
@@ -3437,6 +3463,7 @@ export default class SchedulerTask {
             projectUuid: string;
             organizationUuid: string;
             createdByUserUuid: string;
+            deliveryTraceId: string;
         },
     ) {
         if (format === SchedulerFormat.GSHEETS) {
@@ -3549,6 +3576,15 @@ export default class SchedulerTask {
             await this.userService.getSessionByUserUuid(userUuid);
         const account = Account.fromSession(sessionUser);
 
+        const tracer = new SchedulerDeliveryTracer({
+            jobId,
+            schedulerUuid,
+            schedulerName: scheduler.name,
+            savedSqlUuid: scheduler.savedSqlUuid,
+            format: scheduler.format,
+        });
+        tracer.stamp(SchedulerDeliveryStage.CREATED);
+
         // If the scheduler is not a gsheets and has no targets, we skip the delivery
         if (
             scheduler.format !== SchedulerFormat.GSHEETS &&
@@ -3598,6 +3634,7 @@ export default class SchedulerTask {
                 projectId: schedulerPayload.projectUuid,
                 schedulerId: schedulerUuid,
                 groupId: jobId,
+                ...tracer.analyticsProps(),
                 sendNow: schedulerUuid === undefined,
                 isThresholdAlert: scheduler.thresholds !== undefined,
             },
@@ -3609,17 +3646,18 @@ export default class SchedulerTask {
             jobGroup: jobId,
             scheduledTime,
             status: SchedulerJobStatus.STARTED,
-            details: {
+            details: tracer.jobDetails({
                 projectUuid: schedulerPayload.projectUuid,
                 organizationUuid: schedulerPayload.organizationUuid,
                 createdByUserUuid: schedulerPayload.userUuid,
-            },
+            }),
         });
 
         const traceProperties = {
             organizationUuid: schedulerPayload.organizationUuid,
             projectUuid: schedulerPayload.projectUuid,
             userUuid: schedulerPayload.userUuid,
+            deliveryTraceId: tracer.deliveryTraceId,
         };
 
         try {
@@ -3815,6 +3853,7 @@ export default class SchedulerTask {
                             scheduler,
                             jobId,
                             expiration,
+                            tracer.deliveryTraceId,
                         );
                         for (const channel of channels) {
                             acc[channel] = channelPage;
@@ -3862,6 +3901,7 @@ export default class SchedulerTask {
                             projectUuid: schedulerPayload.projectUuid,
                             organizationUuid: schedulerPayload.organizationUuid,
                             createdByUserUuid: schedulerPayload.userUuid,
+                            deliveryTraceId: tracer.deliveryTraceId,
                         },
                     );
                 }),
@@ -3881,6 +3921,7 @@ export default class SchedulerTask {
                     projectUuid: schedulerPayload.projectUuid,
                     organizationUuid: schedulerPayload.organizationUuid,
                     createdByUserUuid: schedulerPayload.userUuid,
+                    deliveryTraceId: tracer.deliveryTraceId,
                     ...(partialFailures &&
                         partialFailures.length > 0 && { partialFailures }),
                 },
@@ -3896,6 +3937,7 @@ export default class SchedulerTask {
                     projectId: schedulerPayload.projectUuid,
                     schedulerId: schedulerUuid,
                     groupId: jobId,
+                    deliveryTraceId: tracer.deliveryTraceId,
                     isThresholdAlert: scheduler.thresholds !== undefined,
                     hasPartialFailures:
                         partialFailures && partialFailures.length > 0,
@@ -3913,6 +3955,7 @@ export default class SchedulerTask {
                     projectId: schedulerPayload.projectUuid,
                     schedulerId: schedulerUuid,
                     groupId: jobId,
+                    deliveryTraceId: tracer?.deliveryTraceId,
                     error: `${e}`,
                 },
             });
@@ -3932,6 +3975,7 @@ export default class SchedulerTask {
                     projectUuid: schedulerPayload.projectUuid,
                     organizationUuid: schedulerPayload.organizationUuid,
                     createdByUserUuid: schedulerPayload.userUuid,
+                    deliveryTraceId: tracer?.deliveryTraceId,
                 },
             });
 
@@ -4709,8 +4753,11 @@ export default class SchedulerTask {
         scheduler: SchedulerAndTargets,
         batchResult: BatchDeliveryResult,
         projectUuid: string | undefined,
+        tracer: SchedulerDeliveryTracer,
     ): Promise<void> {
         if (batchResult.failed === 0) return; // No failures, nothing to send
+
+        tracer.stamp(SchedulerDeliveryStage.ERROR);
 
         try {
             const user = await this.userService.getSessionByUserUuid(
@@ -4743,6 +4790,34 @@ export default class SchedulerTask {
                 .filter((r) => !r.success)
                 .map((r) => ({ target: r.target, error: r.error }));
 
+            this.analytics.track({
+                event: 'scheduler_delivery_failure_notification.sent',
+                anonymousId: LightdashAnalytics.anonymousId,
+                userId: scheduler.createdBy,
+                properties: {
+                    ...tracer.analyticsProps(),
+                    targetCount: batchResult.total,
+                    failedCount: batchResult.failed,
+                    succeededCount: batchResult.succeeded,
+                    batchType: batchResult.type,
+                },
+            });
+
+            await this.schedulerService.logSchedulerJob({
+                task: SCHEDULER_TASKS.SEND_DELIVERY_FAILURE_NOTIFICATION,
+                schedulerUuid: scheduler.schedulerUuid,
+                jobId: tracer.jobId,
+                status: SchedulerJobStatus.COMPLETED,
+                details: tracer.jobDetails({
+                    projectUuid,
+                    createdByUserUuid: scheduler.createdBy,
+                    failedCount: batchResult.failed,
+                    succeededCount: batchResult.succeeded,
+                    targetCount: batchResult.total,
+                    batchType: batchResult.type,
+                }),
+            });
+
             await this.emailClient.sendScheduledDeliveryTargetFailureEmail(
                 user.email,
                 scheduler.name,
@@ -4766,17 +4841,27 @@ export default class SchedulerTask {
         jobId: string,
         notification: SlackBatchNotificationPayload,
     ): Promise<BatchDeliveryResult> {
-        const { schedulerUuid, targets, scheduledTime, scheduler, page } =
-            notification;
+        const {
+            schedulerUuid,
+            targets,
+            scheduledTime,
+            scheduler,
+            page,
+            deliveryTraceId,
+        } = notification;
 
-        const results: DeliveryResult[] = [];
-
-        setSchedulerJobLogContext({
+        const tracer = new SchedulerDeliveryTracer({
+            deliveryTraceId,
             jobId,
             schedulerUuid,
             schedulerName: scheduler.name,
             savedSqlUuid: scheduler.savedSqlUuid,
+            format: scheduler.format,
         });
+
+        const results: DeliveryResult[] = [];
+
+        tracer.stamp(SchedulerDeliveryStage.SEND_SLACK);
 
         this.analytics.track({
             event: 'scheduler_notification_job.started',
@@ -4788,6 +4873,7 @@ export default class SchedulerTask {
                 projectId: notification.projectUuid,
                 schedulerId: schedulerUuid,
                 groupId: notification.jobGroup,
+                ...tracer.analyticsProps(),
                 type: 'slack',
                 targetCount: targets.length,
                 sendNow: false,
@@ -4803,12 +4889,12 @@ export default class SchedulerTask {
             scheduledTime,
             targetType: 'slack',
             status: SchedulerJobStatus.STARTED,
-            details: {
+            details: tracer.jobDetails({
                 projectUuid: notification.projectUuid,
                 organizationUuid: notification.organizationUuid,
                 createdByUserUuid: notification.userUuid,
                 targetCount: targets.length,
-            },
+            }),
         });
 
         // Process all targets in parallel, catching errors per-target
@@ -4819,7 +4905,15 @@ export default class SchedulerTask {
                     schedulerSlackTargetUuid: target.schedulerSlackTargetUuid,
                     channel: target.channel,
                 };
-                await this.sendSlackNotification(jobId, singleTargetPayload);
+                const childTracer = tracer.child({
+                    target: target.channel,
+                    targetUuid: target.schedulerSlackTargetUuid,
+                });
+                await this.sendSlackNotification(
+                    jobId,
+                    singleTargetPayload,
+                    childTracer,
+                );
                 return target;
             }),
         );
@@ -4867,6 +4961,7 @@ export default class SchedulerTask {
                     projectId: notification.projectUuid,
                     schedulerId: schedulerUuid,
                     groupId: notification.jobGroup,
+                    ...tracer.analyticsProps(),
                     type: 'slack',
                     targetCount: targets.length,
                     succeeded,
@@ -4883,12 +4978,12 @@ export default class SchedulerTask {
                 scheduledTime,
                 targetType: 'slack',
                 status: SchedulerJobStatus.COMPLETED,
-                details: {
+                details: tracer.jobDetails({
                     projectUuid: notification.projectUuid,
                     organizationUuid: notification.organizationUuid,
                     createdByUserUuid: notification.userUuid,
                     batchResult,
-                },
+                }),
             });
         } else if (succeeded === 0) {
             // All failed - total failure
@@ -4916,6 +5011,7 @@ export default class SchedulerTask {
                     projectId: notification.projectUuid,
                     schedulerId: schedulerUuid,
                     groupId: notification.jobGroup,
+                    ...tracer.analyticsProps(),
                     type: 'slack',
                     targetCount: targets.length,
                     succeeded,
@@ -4933,19 +5029,20 @@ export default class SchedulerTask {
                 scheduledTime,
                 targetType: 'slack',
                 status: SchedulerJobStatus.ERROR,
-                details: {
+                details: tracer.jobDetails({
                     projectUuid: notification.projectUuid,
                     organizationUuid: notification.organizationUuid,
                     createdByUserUuid: notification.userUuid,
                     error: batchErrorMessage,
                     ...(slackErrorCodes.length > 0 && { slackErrorCodes }),
                     batchResult,
-                },
+                }),
             });
             await this.sendDeliveryFailureNotification(
                 scheduler,
                 batchResult,
                 notification.projectUuid,
+                tracer,
             );
         } else {
             // Partial failure - some succeeded, some failed
@@ -4959,6 +5056,7 @@ export default class SchedulerTask {
                     projectId: notification.projectUuid,
                     schedulerId: schedulerUuid,
                     groupId: notification.jobGroup,
+                    ...tracer.analyticsProps(),
                     type: 'slack',
                     targetCount: targets.length,
                     succeeded,
@@ -4976,18 +5074,19 @@ export default class SchedulerTask {
                 scheduledTime,
                 targetType: 'slack',
                 status: SchedulerJobStatus.COMPLETED,
-                details: {
+                details: tracer.jobDetails({
                     projectUuid: notification.projectUuid,
                     organizationUuid: notification.organizationUuid,
                     createdByUserUuid: notification.userUuid,
                     partialFailure: true,
                     batchResult,
-                },
+                }),
             });
             await this.sendDeliveryFailureNotification(
                 scheduler,
                 batchResult,
                 notification.projectUuid,
+                tracer,
             );
         }
 
@@ -4998,17 +5097,27 @@ export default class SchedulerTask {
         jobId: string,
         notification: EmailBatchNotificationPayload,
     ): Promise<BatchDeliveryResult> {
-        const { schedulerUuid, targets, scheduledTime, scheduler, page } =
-            notification;
+        const {
+            schedulerUuid,
+            targets,
+            scheduledTime,
+            scheduler,
+            page,
+            deliveryTraceId,
+        } = notification;
 
-        const results: DeliveryResult[] = [];
-
-        setSchedulerJobLogContext({
+        const tracer = new SchedulerDeliveryTracer({
+            deliveryTraceId,
             jobId,
             schedulerUuid,
             schedulerName: scheduler.name,
             savedSqlUuid: scheduler.savedSqlUuid,
+            format: scheduler.format,
         });
+
+        const results: DeliveryResult[] = [];
+
+        tracer.stamp(SchedulerDeliveryStage.SEND_EMAIL);
 
         this.analytics.track({
             event: 'scheduler_notification_job.started',
@@ -5020,6 +5129,7 @@ export default class SchedulerTask {
                 projectId: notification.projectUuid,
                 schedulerId: schedulerUuid,
                 groupId: notification.jobGroup,
+                ...tracer.analyticsProps(),
                 type: 'email',
                 targetCount: targets.length,
                 sendNow: false,
@@ -5035,12 +5145,12 @@ export default class SchedulerTask {
             scheduledTime,
             targetType: 'email',
             status: SchedulerJobStatus.STARTED,
-            details: {
+            details: tracer.jobDetails({
                 projectUuid: notification.projectUuid,
                 organizationUuid: notification.organizationUuid,
                 createdByUserUuid: notification.userUuid,
                 targetCount: targets.length,
-            },
+            }),
         });
 
         // Process all targets in parallel, catching errors per-target
@@ -5051,7 +5161,15 @@ export default class SchedulerTask {
                     schedulerEmailTargetUuid: target.schedulerEmailTargetUuid,
                     recipient: target.recipient,
                 };
-                await this.sendEmailNotification(jobId, singleTargetPayload);
+                const childTracer = tracer.child({
+                    target: target.recipient,
+                    targetUuid: target.schedulerEmailTargetUuid,
+                });
+                await this.sendEmailNotification(
+                    jobId,
+                    singleTargetPayload,
+                    childTracer,
+                );
                 return target;
             }),
         );
@@ -5099,6 +5217,7 @@ export default class SchedulerTask {
                     projectId: notification.projectUuid,
                     schedulerId: schedulerUuid,
                     groupId: notification.jobGroup,
+                    ...tracer.analyticsProps(),
                     type: 'email',
                     targetCount: targets.length,
                     succeeded,
@@ -5115,12 +5234,12 @@ export default class SchedulerTask {
                 scheduledTime,
                 targetType: 'email',
                 status: SchedulerJobStatus.COMPLETED,
-                details: {
+                details: tracer.jobDetails({
                     projectUuid: notification.projectUuid,
                     organizationUuid: notification.organizationUuid,
                     createdByUserUuid: notification.userUuid,
                     batchResult,
-                },
+                }),
             });
         } else if (succeeded === 0) {
             // All failed - total failure
@@ -5134,6 +5253,7 @@ export default class SchedulerTask {
                     projectId: notification.projectUuid,
                     schedulerId: schedulerUuid,
                     groupId: notification.jobGroup,
+                    ...tracer.analyticsProps(),
                     type: 'email',
                     targetCount: targets.length,
                     succeeded,
@@ -5151,18 +5271,19 @@ export default class SchedulerTask {
                 scheduledTime,
                 targetType: 'email',
                 status: SchedulerJobStatus.ERROR,
-                details: {
+                details: tracer.jobDetails({
                     projectUuid: notification.projectUuid,
                     organizationUuid: notification.organizationUuid,
                     createdByUserUuid: notification.userUuid,
                     error: 'All email deliveries failed',
                     batchResult,
-                },
+                }),
             });
             await this.sendDeliveryFailureNotification(
                 scheduler,
                 batchResult,
                 notification.projectUuid,
+                tracer,
             );
             throw new Error(
                 `All email deliveries failed: ${results
@@ -5181,6 +5302,7 @@ export default class SchedulerTask {
                     projectId: notification.projectUuid,
                     schedulerId: schedulerUuid,
                     groupId: notification.jobGroup,
+                    ...tracer.analyticsProps(),
                     type: 'email',
                     targetCount: targets.length,
                     succeeded,
@@ -5198,18 +5320,19 @@ export default class SchedulerTask {
                 scheduledTime,
                 targetType: 'email',
                 status: SchedulerJobStatus.COMPLETED,
-                details: {
+                details: tracer.jobDetails({
                     projectUuid: notification.projectUuid,
                     organizationUuid: notification.organizationUuid,
                     createdByUserUuid: notification.userUuid,
                     partialFailure: true,
                     batchResult,
-                },
+                }),
             });
             await this.sendDeliveryFailureNotification(
                 scheduler,
                 batchResult,
                 notification.projectUuid,
+                tracer,
             );
         }
 
@@ -5220,17 +5343,27 @@ export default class SchedulerTask {
         jobId: string,
         notification: MsTeamsBatchNotificationPayload,
     ): Promise<BatchDeliveryResult> {
-        const { schedulerUuid, targets, scheduledTime, scheduler, page } =
-            notification;
+        const {
+            schedulerUuid,
+            targets,
+            scheduledTime,
+            scheduler,
+            page,
+            deliveryTraceId,
+        } = notification;
 
-        const results: DeliveryResult[] = [];
-
-        setSchedulerJobLogContext({
+        const tracer = new SchedulerDeliveryTracer({
+            deliveryTraceId,
             jobId,
             schedulerUuid,
             schedulerName: scheduler.name,
             savedSqlUuid: scheduler.savedSqlUuid,
+            format: scheduler.format,
         });
+
+        const results: DeliveryResult[] = [];
+
+        tracer.stamp(SchedulerDeliveryStage.SEND_MSTEAMS);
 
         this.analytics.track({
             event: 'scheduler_notification_job.started',
@@ -5242,6 +5375,7 @@ export default class SchedulerTask {
                 projectId: notification.projectUuid,
                 schedulerId: schedulerUuid,
                 groupId: notification.jobGroup,
+                ...tracer.analyticsProps(),
                 type: 'msteams',
                 targetCount: targets.length,
                 sendNow: false,
@@ -5257,12 +5391,12 @@ export default class SchedulerTask {
             scheduledTime,
             targetType: 'msteams',
             status: SchedulerJobStatus.STARTED,
-            details: {
+            details: tracer.jobDetails({
                 projectUuid: notification.projectUuid,
                 organizationUuid: notification.organizationUuid,
                 createdByUserUuid: notification.userUuid,
                 targetCount: targets.length,
-            },
+            }),
         });
 
         // Process all targets in parallel, catching errors per-target
@@ -5274,7 +5408,15 @@ export default class SchedulerTask {
                         target.schedulerMsTeamsTargetUuid,
                     webhook: target.webhook,
                 };
-                await this.sendMsTeamsNotification(jobId, singleTargetPayload);
+                const childTracer = tracer.child({
+                    target: target.webhook,
+                    targetUuid: target.schedulerMsTeamsTargetUuid,
+                });
+                await this.sendMsTeamsNotification(
+                    jobId,
+                    singleTargetPayload,
+                    childTracer,
+                );
                 return target;
             }),
         );
@@ -5322,6 +5464,7 @@ export default class SchedulerTask {
                     projectId: notification.projectUuid,
                     schedulerId: schedulerUuid,
                     groupId: notification.jobGroup,
+                    ...tracer.analyticsProps(),
                     type: 'msteams',
                     targetCount: targets.length,
                     succeeded,
@@ -5338,12 +5481,12 @@ export default class SchedulerTask {
                 scheduledTime,
                 targetType: 'msteams',
                 status: SchedulerJobStatus.COMPLETED,
-                details: {
+                details: tracer.jobDetails({
                     projectUuid: notification.projectUuid,
                     organizationUuid: notification.organizationUuid,
                     createdByUserUuid: notification.userUuid,
                     batchResult,
-                },
+                }),
             });
         } else if (succeeded === 0) {
             // All failed - total failure
@@ -5357,6 +5500,7 @@ export default class SchedulerTask {
                     projectId: notification.projectUuid,
                     schedulerId: schedulerUuid,
                     groupId: notification.jobGroup,
+                    ...tracer.analyticsProps(),
                     type: 'msteams',
                     targetCount: targets.length,
                     succeeded,
@@ -5374,18 +5518,19 @@ export default class SchedulerTask {
                 scheduledTime,
                 targetType: 'msteams',
                 status: SchedulerJobStatus.ERROR,
-                details: {
+                details: tracer.jobDetails({
                     projectUuid: notification.projectUuid,
                     organizationUuid: notification.organizationUuid,
                     createdByUserUuid: notification.userUuid,
                     error: 'All MS Teams deliveries failed',
                     batchResult,
-                },
+                }),
             });
             await this.sendDeliveryFailureNotification(
                 scheduler,
                 batchResult,
                 notification.projectUuid,
+                tracer,
             );
         } else {
             // Partial failure - some succeeded, some failed
@@ -5399,6 +5544,7 @@ export default class SchedulerTask {
                     projectId: notification.projectUuid,
                     schedulerId: schedulerUuid,
                     groupId: notification.jobGroup,
+                    ...tracer.analyticsProps(),
                     type: 'msteams',
                     targetCount: targets.length,
                     succeeded,
@@ -5416,18 +5562,19 @@ export default class SchedulerTask {
                 scheduledTime,
                 targetType: 'msteams',
                 status: SchedulerJobStatus.COMPLETED,
-                details: {
+                details: tracer.jobDetails({
                     projectUuid: notification.projectUuid,
                     organizationUuid: notification.organizationUuid,
                     createdByUserUuid: notification.userUuid,
                     partialFailure: true,
                     batchResult,
-                },
+                }),
             });
             await this.sendDeliveryFailureNotification(
                 scheduler,
                 batchResult,
                 notification.projectUuid,
+                tracer,
             );
         }
 
@@ -5437,6 +5584,7 @@ export default class SchedulerTask {
     protected async sendGoogleChatNotification(
         jobId: string,
         notification: GoogleChatNotificationPayload,
+        tracer?: SchedulerDeliveryTracer,
     ) {
         const {
             schedulerUuid,
@@ -5444,13 +5592,21 @@ export default class SchedulerTask {
             googleChatWebhook,
             scheduledTime,
             scheduler,
+            deliveryTraceId,
         } = notification;
-        setSchedulerJobLogContext({
-            jobId,
-            schedulerUuid,
-            schedulerName: scheduler.name,
-            savedSqlUuid: scheduler.savedSqlUuid,
-        });
+        if (!tracer) {
+            tracer = new SchedulerDeliveryTracer({
+                deliveryTraceId,
+                jobId,
+                schedulerUuid,
+                schedulerName: scheduler.name,
+                savedSqlUuid: scheduler.savedSqlUuid,
+                target: googleChatWebhook,
+                targetUuid: schedulerGoogleChatTargetUuid,
+                format: scheduler.format,
+            });
+        }
+        tracer.stamp(SchedulerDeliveryStage.SEND_GOOGLE_CHAT);
         this.analytics.track({
             event: 'scheduler_notification_job.started',
             anonymousId: LightdashAnalytics.anonymousId,
@@ -5462,6 +5618,7 @@ export default class SchedulerTask {
                 schedulerId: schedulerUuid,
                 schedulerTargetId: schedulerGoogleChatTargetUuid,
                 groupId: notification.jobGroup,
+                ...tracer.analyticsProps(),
                 type: 'googlechat',
                 sendNow: schedulerUuid === undefined,
                 isThresholdAlert: scheduler.thresholds !== undefined,
@@ -5489,11 +5646,11 @@ export default class SchedulerTask {
                 target: googleChatWebhook,
                 targetType: 'googlechat',
                 status: SchedulerJobStatus.STARTED,
-                details: {
+                details: tracer.jobDetails({
                     projectUuid: notification.projectUuid,
                     organizationUuid: notification.organizationUuid,
                     createdByUserUuid: notification.userUuid,
-                },
+                }),
             });
 
             // Backwards compatibility for old scheduled deliveries
@@ -5504,6 +5661,7 @@ export default class SchedulerTask {
                     jobId,
                     this.lightdashConfig.persistentDownloadUrls
                         .expirationSeconds,
+                    deliveryTraceId,
                 ));
 
             const {
@@ -5604,8 +5762,8 @@ export default class SchedulerTask {
                     schedulerId: schedulerUuid,
                     schedulerTargetId: schedulerGoogleChatTargetUuid,
                     groupId: notification.jobGroup,
+                    ...tracer.analyticsProps(),
                     type: 'googlechat',
-                    format,
                     ...getSchedulerResourceTypeAndId(scheduler),
                     sendNow: schedulerUuid === undefined,
                     isThresholdAlert: scheduler.thresholds !== undefined,
@@ -5621,11 +5779,11 @@ export default class SchedulerTask {
                 target: googleChatWebhook,
                 targetType: 'googlechat',
                 status: SchedulerJobStatus.COMPLETED,
-                details: {
+                details: tracer.jobDetails({
                     projectUuid: notification.projectUuid,
                     organizationUuid: notification.organizationUuid,
                     createdByUserUuid: notification.userUuid,
-                },
+                }),
             });
         } catch (e) {
             this.analytics.track({
@@ -5640,6 +5798,7 @@ export default class SchedulerTask {
                     schedulerId: schedulerUuid,
                     schedulerTargetId: schedulerGoogleChatTargetUuid,
                     groupId: notification.jobGroup,
+                    ...tracer.analyticsProps(),
                     type: 'googlechat',
                     sendNow: schedulerUuid === undefined,
                     isThresholdAlert: scheduler.thresholds !== undefined,
@@ -5655,12 +5814,12 @@ export default class SchedulerTask {
                 scheduledTime,
                 targetType: 'googlechat',
                 status: SchedulerJobStatus.ERROR,
-                details: {
+                details: tracer.jobDetails({
                     error: getErrorMessage(e),
                     projectUuid: notification.projectUuid,
                     organizationUuid: notification.organizationUuid,
                     createdByUserUuid: notification.userUuid,
-                },
+                }),
             });
 
             throw e; // Cascade error to it can be retried by graphile
@@ -5671,17 +5830,27 @@ export default class SchedulerTask {
         jobId: string,
         notification: GoogleChatBatchNotificationPayload,
     ): Promise<BatchDeliveryResult> {
-        const { schedulerUuid, targets, scheduledTime, scheduler, page } =
-            notification;
+        const {
+            schedulerUuid,
+            targets,
+            scheduledTime,
+            scheduler,
+            page,
+            deliveryTraceId,
+        } = notification;
 
-        const results: DeliveryResult[] = [];
-
-        setSchedulerJobLogContext({
+        const tracer = new SchedulerDeliveryTracer({
+            deliveryTraceId,
             jobId,
             schedulerUuid,
             schedulerName: scheduler.name,
             savedSqlUuid: scheduler.savedSqlUuid,
+            format: scheduler.format,
         });
+
+        const results: DeliveryResult[] = [];
+
+        tracer.stamp(SchedulerDeliveryStage.SEND_GOOGLE_CHAT);
 
         this.analytics.track({
             event: 'scheduler_notification_job.started',
@@ -5693,6 +5862,7 @@ export default class SchedulerTask {
                 projectId: notification.projectUuid,
                 schedulerId: schedulerUuid,
                 groupId: notification.jobGroup,
+                ...tracer.analyticsProps(),
                 type: 'googlechat',
                 targetCount: targets.length,
                 sendNow: false,
@@ -5708,12 +5878,12 @@ export default class SchedulerTask {
             scheduledTime,
             targetType: 'googlechat',
             status: SchedulerJobStatus.STARTED,
-            details: {
+            details: tracer.jobDetails({
                 projectUuid: notification.projectUuid,
                 organizationUuid: notification.organizationUuid,
                 createdByUserUuid: notification.userUuid,
                 targetCount: targets.length,
-            },
+            }),
         });
 
         // Process all targets in parallel, catching errors per-target
@@ -5725,9 +5895,14 @@ export default class SchedulerTask {
                         target.schedulerGoogleChatTargetUuid,
                     googleChatWebhook: target.googleChatWebhook,
                 };
+                const childTracer = tracer.child({
+                    target: target.googleChatWebhook,
+                    targetUuid: target.schedulerGoogleChatTargetUuid,
+                });
                 await this.sendGoogleChatNotification(
                     jobId,
                     singleTargetPayload,
+                    childTracer,
                 );
                 return target;
             }),
@@ -5776,6 +5951,7 @@ export default class SchedulerTask {
                     projectId: notification.projectUuid,
                     schedulerId: schedulerUuid,
                     groupId: notification.jobGroup,
+                    ...tracer.analyticsProps(),
                     type: 'googlechat',
                     targetCount: targets.length,
                     succeeded,
@@ -5792,12 +5968,12 @@ export default class SchedulerTask {
                 scheduledTime,
                 targetType: 'googlechat',
                 status: SchedulerJobStatus.COMPLETED,
-                details: {
+                details: tracer.jobDetails({
                     projectUuid: notification.projectUuid,
                     organizationUuid: notification.organizationUuid,
                     createdByUserUuid: notification.userUuid,
                     batchResult,
-                },
+                }),
             });
         } else if (succeeded === 0) {
             // All failed - total failure
@@ -5811,6 +5987,7 @@ export default class SchedulerTask {
                     projectId: notification.projectUuid,
                     schedulerId: schedulerUuid,
                     groupId: notification.jobGroup,
+                    ...tracer.analyticsProps(),
                     type: 'googlechat',
                     targetCount: targets.length,
                     succeeded,
@@ -5828,18 +6005,19 @@ export default class SchedulerTask {
                 scheduledTime,
                 targetType: 'googlechat',
                 status: SchedulerJobStatus.ERROR,
-                details: {
+                details: tracer.jobDetails({
                     projectUuid: notification.projectUuid,
                     organizationUuid: notification.organizationUuid,
                     createdByUserUuid: notification.userUuid,
                     error: 'All Google Chat deliveries failed',
                     batchResult,
-                },
+                }),
             });
             await this.sendDeliveryFailureNotification(
                 scheduler,
                 batchResult,
                 notification.projectUuid,
+                tracer,
             );
         } else {
             // Partial failure - some succeeded, some failed
@@ -5853,6 +6031,7 @@ export default class SchedulerTask {
                     projectId: notification.projectUuid,
                     schedulerId: schedulerUuid,
                     groupId: notification.jobGroup,
+                    ...tracer.analyticsProps(),
                     type: 'googlechat',
                     targetCount: targets.length,
                     succeeded,
@@ -5870,18 +6049,19 @@ export default class SchedulerTask {
                 scheduledTime,
                 targetType: 'googlechat',
                 status: SchedulerJobStatus.COMPLETED,
-                details: {
+                details: tracer.jobDetails({
                     projectUuid: notification.projectUuid,
                     organizationUuid: notification.organizationUuid,
                     createdByUserUuid: notification.userUuid,
                     partialFailure: true,
                     batchResult,
-                },
+                }),
             });
             await this.sendDeliveryFailureNotification(
                 scheduler,
                 batchResult,
                 notification.projectUuid,
+                tracer,
             );
         }
 

@@ -73,6 +73,7 @@ export const SCHEDULER_TASKS = {
     SEND_EMAIL_BATCH_NOTIFICATION: 'sendEmailBatchNotification',
     SEND_MSTEAMS_BATCH_NOTIFICATION: 'sendMsTeamsBatchNotification',
     SEND_GOOGLE_CHAT_BATCH_NOTIFICATION: 'sendGoogleChatBatchNotification',
+    SEND_DELIVERY_FAILURE_NOTIFICATION: 'sendDeliveryFailureNotification',
     UPLOAD_GSHEETS: 'uploadGsheets',
     UPLOAD_GSHEET_FROM_QUERY: 'uploadGsheetFromQuery',
     VALIDATE_PROJECT: 'validateProject',

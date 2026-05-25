@@ -69,6 +69,8 @@ export type ExecutionContextInfo = {
         scheduler_name?: string;
         saved_sql_uuid?: string;
         job_id?: string;
+        delivery_trace_id?: string;
+        stage?: string;
     };
 };
 
